@@ -1,0 +1,54 @@
+# Core Python Dependencies for Crobox402
+# Cronos x402 Paytech Hackathon
+
+# AI Agent Framework (Crypto.com SDK - install separately via GitHub)
+# pip install git+https://github.com/crypto-com/cdc-ai-agent-client-py.git
+
+# Web Framework & API
+fastapi>=0.104.0
+uvicorn>=0.24.0
+httpx>=0.25.0
+aiohttp>=3.9.0
+requests>=2.31.0
+python-dotenv>=1.0.0
+
+# Web3 & Blockchain
+web3>=6.0.0
+eth-account>=0.10.0
+py-solc-x>=2.0.0
+
+# x402 Protocol (install separately)
+# pip install git+https://github.com/samthedataman/x402-sdk.git
+
+# NLP & AI Processing
+spacy>=3.7.0
+# Run: python -m spacy download en_core_web_sm
+
+# Data Processing
+pydantic>=2.0.0
+numpy>=1.24.0
+pandas>=2.1.0
+
+# Async & Concurrency
+asyncio>=3.4.3
+
+# Database & Caching (optional for production)
+redis>=5.0.0
+
+# Testing
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+pytest-cov>=4.1.0
+
+# Logging & Monitoring
+loguru>=0.7.0
+
+# Image Processing (for NFT metadata)
+Pillow>=10.0.0
+
+# Price Feed & Oracle Data
+pycoingecko>=3.0.0
+
+# Utilities
+python-dateutil>=2.8.2
+pytz>=2023.3
