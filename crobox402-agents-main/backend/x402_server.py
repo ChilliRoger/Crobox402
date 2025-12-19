@@ -18,12 +18,26 @@ from loguru import logger
 import hashlib
 import time
 
-# Add agents and backend directories to path
-sys.path.append(str(Path(__file__).parent.parent / "agents"))
-sys.path.append(str(Path(__file__).parent))
+# Add parent directory to path to enable imports
+project_root = Path(__file__).parent.parent
+sys.path.insert(0, str(project_root))
+sys.path.insert(0, str(project_root / "agents"))
+sys.path.insert(0, str(project_root / "backend"))
 
-from payment_intent_agent import PaymentIntentAgent, PaymentIntent
-from cronos_verifier import CronosPaymentVerifier
+from agents.payment_intent_agent import PaymentIntentAgent, PaymentIntent
+from backend.cronos_verifier import CronosPaymentVerifier
+
+# Import conversational agent and workflow manager at startup
+try:
+    from agents.conversational_agent import handle_user_query
+    from agents.agentic_workflow_manager import AgenticWorkflowManager
+    from backend.monitoring_service import create_price_alert, monitoring_service
+    IMPORTS_SUCCESSFUL = True
+    logger.info("✅ All agent modules imported successfully")
+except ImportError as e:
+    IMPORTS_SUCCESSFUL = False
+    logger.error(f"❌ Import error: {e}")
+    logger.warning("Some features may not work correctly")
 
 # Configure logger
 logger.add("logs/x402_server.log", rotation="500 MB", retention="10 days")
@@ -451,10 +465,10 @@ async def chat_endpoint(request: ChatRequest):
     Returns structured responses with assets, monitors, etc.
     """
     try:
-        # Import conversational agent
-        from agents.conversational_agent import handle_user_query
+        if not IMPORTS_SUCCESSFUL:
+            raise HTTPException(status_code=500, detail="Agent modules not loaded. Please restart server.")
         
-        # Process message
+        # Process message using pre-imported function
         response = await handle_user_query(
             message=request.message,
             context=request.context
@@ -471,7 +485,8 @@ async def chat_endpoint(request: ChatRequest):
 async def create_monitor(request: MonitorRequest):
     """Create a price monitor/alert"""
     try:
-        from backend.monitoring_service import create_price_alert, monitoring_service
+        if not IMPORTS_SUCCESSFUL:
+            raise HTTPException(status_code=500, detail="Monitoring service not loaded")
         
         # Parse condition
         condition_type = "below"  # default
@@ -559,7 +574,8 @@ async def cancel_monitor(monitor_id: str):
 async def execute_purchase_workflow(request: WorkflowRequest):
     """Execute a purchase workflow"""
     try:
-        from agents.agentic_workflow_manager import AgenticWorkflowManager
+        if not IMPORTS_SUCCESSFUL:
+            raise HTTPException(status_code=500, detail="Workflow manager not loaded")
         
         manager = AgenticWorkflowManager()
         

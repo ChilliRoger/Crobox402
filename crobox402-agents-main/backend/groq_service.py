@@ -38,7 +38,7 @@ class GroqNLPService:
     def __init__(self, api_key: Optional[str] = None):
         self.api_key = api_key or os.getenv('GROQ_API_KEY')
         self.client = None
-        self.model = "llama-3.1-70b-versatile"  # Fast and smart
+        self.model = "llama-3.3-70b-versatile"  # Latest Llama 3.3 - Fast and smart
         
         if self.api_key and GROQ_AVAILABLE:
             try:

@@ -171,3 +171,4 @@ service-account.json
 *.md
 !README.md
 !readme.md
+start_server.ps1

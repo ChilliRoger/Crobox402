@@ -414,16 +414,28 @@ class ConversationalAgent:
     async def _handle_set_alert(self, intent: Intent) -> AgentResponse:
         """Handle alert creation"""
         entities = intent.entities
-        condition = entities.get("condition", {})
+        condition = entities.get("condition")
+        price = entities.get("price", entities.get("value", 0))
         
-        if not condition:
+        # Handle both dict and string conditions from different NLP sources
+        if isinstance(condition, dict):
+            operator = condition.get("operator", "<")
+            value = condition.get("value", price)
+        elif isinstance(condition, str):
+            # Groq returns condition as string like "below", "above"
+            operator = "<" if "below" in condition.lower() or "drop" in condition.lower() else ">"
+            value = price
+        else:
+            # Default condition
+            operator = "<"
+            value = price
+        
+        if not value:
             return AgentResponse(
-                response="Please specify a condition for the alert (e.g., 'when price drops below $50')",
+                response="Please specify a price for the alert (e.g., 'when price drops below $50')",
                 intent=intent
             )
         
-        operator = condition.get("operator", "<")
-        value = condition.get("value", 0)
         operator_text = "drops below" if operator == "<" else "exceeds"
         
         monitor_config = {
@@ -435,7 +447,7 @@ class ConversationalAgent:
         }
         
         return AgentResponse(
-            response=f"✅ Alert created! I'll notify you when the price {operator_text} ${value}.",
+            response=f"✅ Alert created! I'll notify you when the price {operator_text} ${value:,.0f}.",
             intent=intent,
             monitor=monitor_config,
             action="create_monitor"
