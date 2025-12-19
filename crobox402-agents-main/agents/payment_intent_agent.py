@@ -13,7 +13,7 @@ from loguru import logger
 @dataclass
 class PaymentIntent:
     """Represents a payment intent for purchasing an asset"""
-    intent_id: str
+    payment_id: str  # Unique payment identifier
     asset_id: str
     asset_name: str
     amount: float
@@ -21,9 +21,9 @@ class PaymentIntent:
     chain: str
     status: str  # pending, ready, executed, failed
     payment_method: str  # x402, direct
-    created_at: str
-    expires_at: str
-    payment_address: Optional[str] = None
+    created_time: int  # Unix timestamp
+    expiration_time: int  # Unix timestamp
+    recipient_address: Optional[str] = None
     transaction_hash: Optional[str] = None
     metadata: Dict = None
 
@@ -66,14 +66,14 @@ class PaymentIntentAgent:
         logger.info(f"Creating payment intent for {asset_name} (${amount})")
         
         # Generate unique intent ID
-        intent_id = self._generate_intent_id(asset_id, amount)
+        payment_id = self._generate_intent_id(asset_id, amount)
         
         # Calculate expiration (15 minutes from now)
-        created_at = time.time()
-        expires_at = created_at + (15 * 60)
+        created_time = int(time.time())
+        expiration_time = created_time + (15 * 60)
         
         intent = PaymentIntent(
-            intent_id=intent_id,
+            payment_id=payment_id,
             asset_id=asset_id,
             asset_name=asset_name,
             amount=amount,
@@ -81,9 +81,9 @@ class PaymentIntentAgent:
             chain=chain,
             status="pending",
             payment_method=payment_method,
-            created_at=str(int(created_at)),
-            expires_at=str(int(expires_at)),
-            payment_address=self.payment_address,
+            created_time=created_time,
+            expiration_time=expiration_time,
+            recipient_address=self.payment_address,
             metadata={
                 "network": self.network,
                 "estimated_gas": "0.001 CRO",
@@ -92,9 +92,9 @@ class PaymentIntentAgent:
         )
         
         # Store intent
-        self.intents[intent_id] = intent
+        self.intents[payment_id] = intent
         
-        logger.info(f"Payment intent created: {intent_id}")
+        logger.info(f"Payment intent created: {payment_id}")
         return intent
     
     def create_batch_intent(
@@ -120,13 +120,13 @@ class PaymentIntentAgent:
         
         # Generate batch ID
         batch_data = "".join([a['asset_id'] for a in assets])
-        intent_id = self._generate_intent_id(batch_data, total_amount)
+        payment_id = self._generate_intent_id(batch_data, total_amount)
         
-        created_at = time.time()
-        expires_at = created_at + (15 * 60)
+        created_time = int(time.time())
+        expiration_time = created_time + (15 * 60)
         
         intent = PaymentIntent(
-            intent_id=intent_id,
+            payment_id=payment_id,
             asset_id="BATCH",
             asset_name=f"Batch Purchase ({len(assets)} items)",
             amount=total_amount,
@@ -134,9 +134,9 @@ class PaymentIntentAgent:
             chain="cronos",
             status="pending",
             payment_method=payment_method,
-            created_at=str(int(created_at)),
-            expires_at=str(int(expires_at)),
-            payment_address=self.payment_address,
+            created_time=created_time,
+            expiration_time=expiration_time,
+            recipient_address=self.payment_address,
             metadata={
                 "network": self.network,
                 "batch_size": len(assets),
@@ -147,9 +147,9 @@ class PaymentIntentAgent:
             }
         )
         
-        self.intents[intent_id] = intent
+        self.intents[payment_id] = intent
         
-        logger.info(f"Batch payment intent created: {intent_id}")
+        logger.info(f"Batch payment intent created: {payment_id}")
         return intent
     
     def validate_intent(self, intent: PaymentIntent) -> bool:
@@ -179,7 +179,7 @@ class PaymentIntentAgent:
             logger.warning("No payment address set")
             return False
         
-        logger.info(f"Intent {intent.intent_id} is valid")
+        logger.info(f"Intent {intent.payment_id} is valid")
         return True
     
     def prepare_x402_payload(self, intent: PaymentIntent) -> Dict:
@@ -192,18 +192,18 @@ class PaymentIntentAgent:
         Returns:
             Dict with x402 payment payload
         """
-        logger.info(f"Preparing x402 payload for intent: {intent.intent_id}")
+        logger.info(f"Preparing x402 payload for intent: {intent.payment_id}")
         
         payload = {
             "protocol": "x402",
             "version": "1.0",
-            "intent_id": intent.intent_id,
+            "payment_id": intent.payment_id,
             "amount": intent.amount,
             "currency": intent.currency,
-            "payee": intent.payment_address,
+            "payee": intent.recipient_address,
             "network": self.network,
             "chain_id": 338,  # Cronos testnet
-            "expires_at": intent.expires_at,
+            "expires_at": intent.expiration_time,
             "metadata": intent.metadata or {},
             "payment_proof_required": True,
             "settlement_type": "instant"
@@ -212,18 +212,18 @@ class PaymentIntentAgent:
         logger.info("x402 payload prepared")
         return payload
     
-    def mark_executed(self, intent_id: str, tx_hash: str) -> bool:
+    def mark_executed(self, payment_id: str, tx_hash: str) -> bool:
         """Mark intent as executed with transaction hash"""
-        if intent_id in self.intents:
-            self.intents[intent_id].status = "executed"
-            self.intents[intent_id].transaction_hash = tx_hash
-            logger.info(f"Intent {intent_id} marked as executed: {tx_hash}")
+        if payment_id in self.intents:
+            self.intents[payment_id].status = "executed"
+            self.intents[payment_id].transaction_hash = tx_hash
+            logger.info(f"Intent {payment_id} marked as executed: {tx_hash}")
             return True
         return False
     
-    def get_intent(self, intent_id: str) -> Optional[PaymentIntent]:
+    def get_intent(self, payment_id: str) -> Optional[PaymentIntent]:
         """Retrieve a payment intent by ID"""
-        return self.intents.get(intent_id)
+        return self.intents.get(payment_id)
     
     def _generate_intent_id(self, asset_id: str, amount: float) -> str:
         """Generate unique intent ID"""
@@ -233,7 +233,7 @@ class PaymentIntentAgent:
     def format_intent(self, intent: PaymentIntent) -> str:
         """Format payment intent as human-readable string"""
         output = f"\n{'='*60}\n"
-        output += f"PAYMENT INTENT: {intent.intent_id}\n"
+        output += f"PAYMENT INTENT: {intent.payment_id}\n"
         output += f"{'='*60}\n\n"
         
         output += f"Asset: {intent.asset_name}\n"
@@ -242,14 +242,14 @@ class PaymentIntentAgent:
         output += f"Status: {intent.status.upper()}\n"
         output += f"Method: {intent.payment_method.upper()}\n"
         
-        if intent.payment_address:
-            output += f"Pay to: {intent.payment_address}\n"
+        if intent.recipient_address:
+            output += f"Pay to: {intent.recipient_address}\n"
         
         if intent.transaction_hash:
             output += f"Tx Hash: {intent.transaction_hash}\n"
         
-        output += f"\nCreated: {intent.created_at}\n"
-        output += f"Expires: {intent.expires_at}\n"
+        output += f"\nCreated: {intent.created_time}\n"
+        output += f"Expires: {intent.expiration_time}\n"
         
         if intent.metadata:
             output += f"\nMetadata:\n"

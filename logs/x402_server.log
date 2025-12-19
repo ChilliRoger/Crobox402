@@ -1,0 +1,11 @@
+2025-12-19 13:59:46.025 | INFO     | payment_intent_agent:__init__:41 - PaymentIntentAgent initialized for network: cronos-testnet
+2025-12-19 13:59:46.083 | INFO     | __main__:<module>:426 - ============================================================
+2025-12-19 13:59:46.083 | INFO     | __main__:<module>:427 - Crobox402 x402 Payment Server
+2025-12-19 13:59:46.083 | INFO     | __main__:<module>:428 - ============================================================
+2025-12-19 13:59:46.084 | INFO     | __main__:<module>:429 - Network: cronos-testnet
+2025-12-19 13:59:46.084 | INFO     | __main__:<module>:430 - Chain ID: 338
+2025-12-19 13:59:46.084 | INFO     | __main__:<module>:431 - RPC: https://evm-t3.cronos.org
+2025-12-19 13:59:46.084 | INFO     | __main__:<module>:432 - Wallet: 0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb
+2025-12-19 13:59:46.084 | INFO     | __main__:<module>:433 - Port: 8402
+2025-12-19 13:59:46.084 | INFO     | __main__:<module>:434 - Facilitator: https://x402.org/facilitator
+2025-12-19 13:59:46.085 | INFO     | __main__:<module>:435 - ============================================================

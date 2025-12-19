@@ -1,0 +1,435 @@
+"""
+x402 Payment Server for Crobox402
+HTTP 402 Payment Required implementation for Cronos EVM
+Integrates with payment_intent_agent for autonomous settlements
+"""
+
+import os
+import json
+import sys
+from pathlib import Path
+from typing import Dict, Any, Optional
+from datetime import datetime, timedelta
+from fastapi import FastAPI, HTTPException, Request, Header, status
+from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from loguru import logger
+import hashlib
+import time
+
+# Add agents directory to path
+sys.path.append(str(Path(__file__).parent.parent / "agents"))
+
+from payment_intent_agent import PaymentIntentAgent, PaymentIntent
+
+# Configure logger
+logger.add("logs/x402_server.log", rotation="500 MB", retention="10 days")
+
+# Initialize FastAPI app
+app = FastAPI(
+    title="Crobox402 x402 Payment Server",
+    description="HTTP 402 Payment Required server for autonomous AI agent settlements on Cronos EVM",
+    version="1.0.0"
+)
+
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Configure appropriately for production
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Configuration
+CRONOS_TESTNET_CONFIG = {
+    "network": "cronos-testnet",
+    "chain_id": 338,
+    "rpc_url": "https://evm-t3.cronos.org",
+    "explorer": "https://explorer.cronos.org/testnet",
+    "currency": "TCRO",
+    "usdc_address": "0x...",  # To be deployed in Step 4
+}
+
+# Environment variables
+WALLET_ADDRESS = os.getenv("X402_WALLET_ADDRESS", "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb")
+NETWORK = os.getenv("X402_NETWORK", "cronos-testnet")
+FACILITATOR_URL = os.getenv("X402_FACILITATOR_URL", "https://x402.org/facilitator")
+
+# Initialize payment intent agent
+payment_agent = PaymentIntentAgent(payment_address=WALLET_ADDRESS)
+
+# In-memory storage for payment records (use database in production)
+payment_records: Dict[str, Dict[str, Any]] = {}
+active_intents: Dict[str, PaymentIntent] = {}
+
+
+# Pydantic models
+class PurchaseRequest(BaseModel):
+    """Request model for creating a purchase"""
+    asset_id: str
+    asset_name: str
+    price: float
+    chain: str = "CRONOS"
+    buyer_address: Optional[str] = None
+
+
+class BatchPurchaseRequest(BaseModel):
+    """Request model for batch purchases"""
+    assets: list[dict]  # List of {asset_id, asset_name, price}
+    buyer_address: Optional[str] = None
+
+
+class PaymentProof(BaseModel):
+    """Payment proof submitted by buyer"""
+    payment_id: str
+    tx_hash: str
+    from_address: str
+    amount: float
+    timestamp: Optional[int] = None
+
+
+# Health check endpoint
+@app.get("/health")
+async def health_check():
+    """Health check endpoint (no payment required)"""
+    return {
+        "status": "healthy",
+        "service": "Crobox402 x402 Payment Server",
+        "network": CRONOS_TESTNET_CONFIG["network"],
+        "chain_id": CRONOS_TESTNET_CONFIG["chain_id"],
+        "wallet": WALLET_ADDRESS[:6] + "..." + WALLET_ADDRESS[-4:],
+        "timestamp": datetime.now().isoformat()
+    }
+
+
+@app.get("/config")
+async def get_config():
+    """Get Cronos testnet configuration"""
+    return {
+        "network": CRONOS_TESTNET_CONFIG,
+        "payment_wallet": WALLET_ADDRESS,
+        "facilitator": FACILITATOR_URL,
+        "supported_currencies": ["TCRO", "USDC"],
+        "gas_token": "TCRO"
+    }
+
+
+@app.post("/payment/create")
+async def create_payment_request(purchase: PurchaseRequest):
+    """
+    Create a new payment intent for an asset purchase
+    Returns HTTP 402 Payment Required with payment instructions
+    """
+    logger.info(f"Creating payment intent for {purchase.asset_name} at ${purchase.price}")
+    
+    # Create payment intent using our agent
+    intent = payment_agent.create_intent(
+        asset_id=purchase.asset_id,
+        asset_name=purchase.asset_name,
+        amount=purchase.price,
+        chain=purchase.chain
+    )
+    
+    # Store active intent
+    active_intents[intent.payment_id] = intent
+    
+    # Prepare x402 payload
+    x402_payload = payment_agent.prepare_x402_payload(intent)
+    
+    # Return 402 Payment Required
+    logger.info(f"Payment intent created: {intent.payment_id}")
+    
+    return JSONResponse(
+        status_code=status.HTTP_402_PAYMENT_REQUIRED,
+        content={
+            "error": "Payment Required",
+            "payment_id": intent.payment_id,
+            "asset": {
+                "id": purchase.asset_id,
+                "name": purchase.asset_name,
+                "price": purchase.price,
+                "chain": purchase.chain
+            },
+            "payment_details": {
+                "amount": intent.amount,
+                "pay_to": intent.recipient_address,
+                "network": CRONOS_TESTNET_CONFIG["network"],
+                "chain_id": CRONOS_TESTNET_CONFIG["chain_id"],
+                "currency": CRONOS_TESTNET_CONFIG["currency"],
+                "expires_at": intent.expiration_time,
+                "expires_in_seconds": intent.expiration_time - int(time.time())
+            },
+            "x402": x402_payload,
+            "verification_url": f"/payment/verify/{intent.payment_id}",
+            "instructions": [
+                f"1. Send {intent.amount} TCRO to {intent.recipient_address}",
+                f"2. On Cronos Testnet (Chain ID: {CRONOS_TESTNET_CONFIG['chain_id']})",
+                f"3. Submit transaction hash to /payment/verify/{intent.payment_id}",
+                f"4. Payment will be verified on-chain automatically"
+            ],
+            "facilitator": FACILITATOR_URL
+        },
+        headers={
+            "X-Payment-Required": "true",
+            "X-Payment-ID": intent.payment_id,
+            "X-Payment-Network": CRONOS_TESTNET_CONFIG["network"],
+            "X-Payment-Address": intent.recipient_address,
+            "X-Payment-Amount": str(intent.amount),
+            "X-Payment-Expiry": str(intent.expiration_time),
+            "WWW-Authenticate": f'x402 network="{CRONOS_TESTNET_CONFIG["network"]}" address="{intent.recipient_address}" amount="{intent.amount}"'
+        }
+    )
+
+
+@app.post("/payment/batch")
+async def create_batch_payment(batch: BatchPurchaseRequest):
+    """
+    Create a batch payment intent for multiple assets
+    Gas-optimized for multiple purchases
+    """
+    logger.info(f"Creating batch payment intent for {len(batch.assets)} assets")
+    
+    # Create batch intent
+    intent = payment_agent.create_batch_intent(
+        assets=batch.assets
+    )
+    
+    # Store active intent
+    active_intents[intent.payment_id] = intent
+    
+    # Prepare x402 payload
+    x402_payload = payment_agent.prepare_x402_payload(intent)
+    
+    logger.info(f"Batch payment intent created: {intent.payment_id}")
+    
+    return JSONResponse(
+        status_code=status.HTTP_402_PAYMENT_REQUIRED,
+        content={
+            "error": "Batch Payment Required",
+            "payment_id": intent.payment_id,
+            "batch_size": len(batch.assets),
+            "total_amount": intent.amount,
+            "assets": batch.assets,
+            "payment_details": {
+                "amount": intent.amount,
+                "pay_to": intent.recipient_address,
+                "network": CRONOS_TESTNET_CONFIG["network"],
+                "chain_id": CRONOS_TESTNET_CONFIG["chain_id"],
+                "currency": CRONOS_TESTNET_CONFIG["currency"],
+                "expires_at": intent.expiration_time,
+                "gas_savings": "~70% vs individual transactions"
+            },
+            "x402": x402_payload,
+            "verification_url": f"/payment/verify/{intent.payment_id}",
+            "facilitator": FACILITATOR_URL
+        },
+        headers={
+            "X-Payment-Required": "true",
+            "X-Payment-ID": intent.payment_id,
+            "X-Payment-Batch-Size": str(len(batch.assets)),
+            "X-Payment-Network": CRONOS_TESTNET_CONFIG["network"],
+            "X-Payment-Address": intent.recipient_address,
+            "X-Payment-Amount": str(intent.amount)
+        }
+    )
+
+
+@app.post("/payment/verify/{payment_id}")
+async def verify_payment(payment_id: str, proof: PaymentProof):
+    """
+    Verify payment on Cronos blockchain
+    This endpoint executes only after on-chain verification
+    """
+    logger.info(f"Verifying payment for ID: {payment_id}")
+    
+    # Check if payment intent exists
+    if payment_id not in active_intents:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Payment intent {payment_id} not found or expired"
+        )
+    
+    intent = active_intents[payment_id]
+    
+    # Check if payment intent hasn't expired
+    if int(time.time()) > intent.expiration_time:
+        logger.warning(f"Payment intent {payment_id} has expired")
+        raise HTTPException(
+            status_code=410,
+            detail="Payment intent has expired"
+        )
+    
+    # TODO: Step 4 - Add actual on-chain verification using web3.py
+    # For now, we simulate verification (mock mode)
+    logger.warning("Running in MOCK mode - on-chain verification not yet implemented")
+    
+    # In Step 4, we'll add:
+    # - web3.py integration with Cronos RPC
+    # - Transaction receipt verification
+    # - Amount and recipient validation
+    # - Smart contract event parsing
+    
+    mock_verified = True  # Simulated verification
+    
+    if mock_verified:
+        # Mark payment as verified
+        payment_record = {
+            "payment_id": payment_id,
+            "status": "verified",
+            "intent": intent.__dict__,
+            "proof": proof.dict(),
+            "verified_at": datetime.now().isoformat(),
+            "tx_hash": proof.tx_hash,
+            "explorer_url": f"{CRONOS_TESTNET_CONFIG['explorer']}/tx/{proof.tx_hash}",
+            "network": CRONOS_TESTNET_CONFIG["network"],
+            "verified_on_chain": False,  # Will be True in Step 4
+            "mock_mode": True
+        }
+        
+        payment_records[payment_id] = payment_record
+        
+        # Remove from active intents
+        del active_intents[payment_id]
+        
+        logger.info(f"Payment {payment_id} verified successfully (MOCK)")
+        
+        return {
+            "status": "paid",
+            "payment_id": payment_id,
+            "tx_hash": proof.tx_hash,
+            "amount": intent.amount,
+            "asset": intent.metadata.get("asset_name", "Unknown"),
+            "verified": True,
+            "message": "Payment successfully verified (MOCK - on-chain verification in Step 4)",
+            "explorer_url": payment_record["explorer_url"],
+            "timestamp": payment_record["verified_at"]
+        }
+    else:
+        logger.error(f"Payment verification failed for {payment_id}")
+        raise HTTPException(
+            status_code=400,
+            detail="Payment verification failed - transaction not found or invalid"
+        )
+
+
+@app.get("/payment/status/{payment_id}")
+async def check_payment_status(payment_id: str):
+    """Check the status of a payment (no payment required)"""
+    
+    # Check if payment is completed
+    if payment_id in payment_records:
+        return {
+            "status": "completed",
+            "payment": payment_records[payment_id]
+        }
+    
+    # Check if payment is pending
+    if payment_id in active_intents:
+        intent = active_intents[payment_id]
+        time_remaining = intent.expiration_time - int(time.time())
+        
+        return {
+            "status": "pending",
+            "payment_id": payment_id,
+            "amount": intent.amount,
+            "recipient": intent.recipient_address,
+            "expires_in": time_remaining,
+            "expired": time_remaining <= 0
+        }
+    
+    # Payment not found
+    return {
+        "status": "not_found",
+        "payment_id": payment_id,
+        "message": "Payment intent not found"
+    }
+
+
+@app.get("/payments/active")
+async def list_active_payments():
+    """List all active payment intents"""
+    return {
+        "count": len(active_intents),
+        "intents": [
+            {
+                "payment_id": intent.payment_id,
+                "amount": intent.amount,
+                "asset": intent.metadata.get("asset_name", "Unknown"),
+                "expires_at": intent.expiration_time,
+                "expires_in": intent.expiration_time - int(time.time())
+            }
+            for intent in active_intents.values()
+        ]
+    }
+
+
+@app.get("/payments/completed")
+async def list_completed_payments():
+    """List all completed payment records"""
+    return {
+        "count": len(payment_records),
+        "payments": list(payment_records.values())
+    }
+
+
+@app.delete("/payments/cleanup")
+async def cleanup_expired_payments():
+    """Remove expired payment intents"""
+    current_time = int(time.time())
+    expired = []
+    
+    for payment_id, intent in list(active_intents.items()):
+        if current_time > intent.expiration_time:
+            expired.append(payment_id)
+            del active_intents[payment_id]
+    
+    logger.info(f"Cleaned up {len(expired)} expired payment intents")
+    
+    return {
+        "message": f"Removed {len(expired)} expired intents",
+        "expired_ids": expired,
+        "remaining_active": len(active_intents)
+    }
+
+
+# Custom exception handler for 402 responses
+@app.exception_handler(402)
+async def payment_required_handler(request: Request, exc: HTTPException):
+    """Global handler for 402 Payment Required"""
+    return JSONResponse(
+        status_code=402,
+        content={
+            "error": "Payment Required",
+            "message": "This resource requires payment via x402 protocol",
+            "network": CRONOS_TESTNET_CONFIG["network"],
+            "facilitator": FACILITATOR_URL
+        },
+        headers={
+            "X-Payment-Required": "true",
+            "X-Payment-Network": CRONOS_TESTNET_CONFIG["network"]
+        }
+    )
+
+
+if __name__ == "__main__":
+    import uvicorn
+    
+    # Create logs directory
+    Path("logs").mkdir(exist_ok=True)
+    
+    port = int(os.getenv("X402_PORT", 8402))
+    
+    logger.info("="*60)
+    logger.info("Crobox402 x402 Payment Server")
+    logger.info("="*60)
+    logger.info(f"Network: {CRONOS_TESTNET_CONFIG['network']}")
+    logger.info(f"Chain ID: {CRONOS_TESTNET_CONFIG['chain_id']}")
+    logger.info(f"RPC: {CRONOS_TESTNET_CONFIG['rpc_url']}")
+    logger.info(f"Wallet: {WALLET_ADDRESS}")
+    logger.info(f"Port: {port}")
+    logger.info(f"Facilitator: {FACILITATOR_URL}")
+    logger.info("="*60)
+    
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")
