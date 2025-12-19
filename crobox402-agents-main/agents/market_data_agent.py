@@ -1,26 +1,32 @@
 """
-Market Data Agent - Fetches NFT/RWA market data
-NOW INTEGRATED with Crypto.com MCP Server for real-time data (Step 6)
-Uses Data Virtualization Layer for unified access to multiple data sources
+Market Data Agent - Fetches NFT/RWA/Crypto market data
+FULLY DYNAMIC - Uses Crypto.com MCP, OpenSea API, and RWA Registry Contract
+NO MOCKS - 100% Real Data Only
 """
 
-import random
 import asyncio
 from typing import Dict, List, Optional
 from dataclasses import dataclass, asdict
 from datetime import datetime
 from loguru import logger
+import sys
+from pathlib import Path
 
-# Import data virtualization layer
-from data_layer import DataVirtualizationLayer, UnifiedAsset
+# Add parent directory for imports
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+# Import real data clients
+from agents.data_layer import DataVirtualizationLayer, UnifiedAsset
+from agents.opensea_mcp_client import OpenSeaMCPClient
+from agents.rwa_mcp_client import RWAMCPClient
 
 
 @dataclass
 class MarketAsset:
-    """Represents a market asset (NFT, RWA, or token)"""
+    """Represents a market asset (NFT, RWA, or crypto token)"""
     id: str
     name: str
-    asset_type: str  # nft, rwa, token
+    asset_type: str  # nft, rwa, crypto
     collection: Optional[str]
     price: float
     currency: str
@@ -32,295 +38,412 @@ class MarketAsset:
 
 class MarketDataAgent:
     """
-    Fetches market data for NFTs, RWAs, and tokenized assets
-    NOW USES: Crypto.com MCP Server via Data Virtualization Layer
+    Fetches market data for NFTs, RWAs, and crypto assets
+    
+    Data Sources:
+    - Crypto: Crypto.com MCP Server (via Data Virtualization Layer)
+    - NFTs: OpenSea API v2
+    - RWAs: RWA Registry Contract + Chainlink Price Feeds
+    
+    100% DYNAMIC - NO MOCKS
     """
     
-    def __init__(self, use_real_data: bool = True):
-        """
-        Initialize Market Data Agent
+    def __init__(self):
+        """Initialize Market Data Agent with real data sources"""
         
-        Args:
-            use_real_data: If True, uses Crypto.com MCP; if False, uses mock data
-        """
-        self.use_real_data = use_real_data
-        self.data_layer = DataVirtualizationLayer() if use_real_data else None
+        # Initialize data clients
+        self.data_layer = DataVirtualizationLayer()  # Crypto.com MCP
+        self.opensea_client = None  # Lazy init (async)
+        self.rwa_client = None      # Lazy init (async)
         
-        # Mock collections for fallback
-        self.mock_collections = [
-            "Bored Ape Yacht Club",
-            "CryptoPunks", 
-            "Azuki",
-            "Tokenized Real Estate NYC",
-            "Tokenized Gold Bars",
-            "Carbon Credit Tokens",
-            "Cronos Punks",
-            "Digital Art Masters"
-        ]
-        
-        mode = "LIVE DATA (Crypto.com MCP)" if use_real_data else "MOCK DATA"
-        logger.info(f"MarketDataAgent initialized with {mode}")
+        logger.success("✅ MarketDataAgent initialized - 100% DYNAMIC MODE")
+        logger.info("   - Crypto: Crypto.com MCP")
+        logger.info("   - NFTs: OpenSea API v2")
+        logger.info("   - RWAs: RWA Registry Contract + Chainlink")
     
-    async def search_async(self, asset_type: str, filters: Dict = None) -> List[MarketAsset]:
+    async def _ensure_clients_initialized(self):
+        """Ensure async clients are initialized"""
+        if not self.opensea_client:
+            self.opensea_client = OpenSeaMCPClient()
+        if not self.rwa_client:
+            self.rwa_client = RWAMCPClient()
+    
+    async def search_async(
+        self,
+        asset_type: str,
+        filters: Dict = None
+    ) -> List[MarketAsset]:
         """
-        Search for assets based on type and filters (ASYNC - Real MCP Data)
+        Search for assets based on type and filters (100% DYNAMIC)
         
         Args:
-            asset_type: Type of asset (nft, rwa, token, crypto)
-            filters: Dict with max_price, min_price, chain, collection, etc.
+            asset_type: Type of asset ("nft", "rwa", "crypto", "token")
+            filters: Dict with search criteria:
+                - For crypto: query (symbol), max_price, min_price
+                - For NFT: collection_slug, price_min, price_max
+                - For RWA: min_price, max_price, location
             
         Returns:
-            List of MarketAsset objects matching criteria
+            List of MarketAsset objects with real data
         """
         filters = filters or {}
-        logger.info(f"Searching for {asset_type} with filters: {filters}")
+        logger.info(f"🔍 Searching for {asset_type} with filters: {filters}")
         
-        if not self.use_real_data or not self.data_layer:
-            # Fallback to mock data
-            return self._search_mock(asset_type, filters)
+        await self._ensure_clients_initialized()
         
-        # Use Data Virtualization Layer for real data
         try:
-            # For crypto assets, search Crypto.com MCP
             if asset_type in ["crypto", "token"]:
-                query = filters.get("query", "CRO")  # Default to CRO
-                unified_assets = await self.data_layer.search_assets(
-                    query=query,
-                    asset_type="crypto",
-                    filters=filters
+                return await self._search_crypto(filters)
+            
+            elif asset_type == "nft":
+                return await self._search_nfts(filters)
+            
+            elif asset_type == "rwa":
+                return await self._search_rwas(filters)
+            
+            else:
+                logger.warning(f"⚠️ Unknown asset type: {asset_type}")
+                return []
+        
+        except Exception as e:
+            logger.error(f"❌ Error searching {asset_type}: {e}")
+            raise  # No fallback to mocks - raise error instead
+    
+    async def _search_crypto(self, filters: Dict) -> List[MarketAsset]:
+        """Search crypto assets via Crypto.com MCP"""
+        query = filters.get("query", "CRO")
+        
+        # Get unified assets from data layer
+        unified_assets = await self.data_layer.search_assets(
+            query=query,
+            asset_type="crypto",
+            filters=filters
+        )
+        
+        # Convert to MarketAsset
+        market_assets = []
+        for ua in unified_assets:
+            market_asset = MarketAsset(
+                id=f"crypto_{ua.symbol}",
+                name=ua.name,
+                asset_type="crypto",
+                collection=None,
+                price=ua.price,
+                currency="USD",
+                chain=ua.chain,
+                available=True,
+                metadata={
+                    "symbol": ua.symbol,
+                    "volume_24h": ua.metadata.get("volume_24h", 0),
+                    "market_cap": ua.metadata.get("market_cap", 0),
+                    "change_24h": ua.metadata.get("change_24h", 0),
+                    "source": ua.source
+                },
+                last_updated=ua.last_updated
+            )
+            market_assets.append(market_asset)
+        
+        logger.success(f"✅ Found {len(market_assets)} crypto assets from Crypto.com MCP")
+        return market_assets[:10]
+    
+    async def _search_nfts(self, filters: Dict) -> List[MarketAsset]:
+        """Search NFTs via OpenSea API"""
+        collection_slug = filters.get("collection_slug")
+        limit = filters.get("limit", 10)
+        
+        if collection_slug:
+            # Get specific collection
+            nft_data = await self.opensea_client.search_nfts(filters)
+        else:
+            # Get popular collections
+            nft_data = await self.opensea_client.get_popular_collections(limit=limit)
+        
+        # Convert to MarketAsset
+        market_assets = []
+        for nft in nft_data:
+            stats = nft.get("stats", {})
+            floor_price = stats.get("floor_price", 0)
+            
+            market_asset = MarketAsset(
+                id=f"nft_{nft.get('slug', 'unknown')}",
+                name=nft.get("name", "Unknown NFT"),
+                asset_type="nft",
+                collection=nft.get("slug"),
+                price=float(floor_price) if floor_price else 0.0,
+                currency=stats.get("floor_price_symbol", "ETH"),
+                chain="ethereum",  # OpenSea default
+                available=True,
+                metadata={
+                    "description": nft.get("description", ""),
+                    "image_url": nft.get("image_url", ""),
+                    "total_supply": stats.get("total_supply"),
+                    "num_owners": stats.get("num_owners"),
+                    "total_volume": stats.get("total_volume"),
+                    "opensea_url": nft.get("opensea_url", ""),
+                    "source": "opensea"
+                },
+                last_updated=datetime.utcnow().isoformat()
+            )
+            market_assets.append(market_asset)
+        
+        logger.success(f"✅ Found {len(market_assets)} NFTs from OpenSea API")
+        return market_assets
+    
+    async def _search_rwas(self, filters: Dict) -> List[MarketAsset]:
+        """Search RWAs via RWA Registry Contract"""
+        asset_type = filters.get("asset_type")  # REAL_ESTATE, GOLD, OIL, etc.
+        min_price = filters.get("min_price")
+        max_price = filters.get("max_price")
+        location = filters.get("location")
+        
+        # Search RWA registry
+        rwas = await self.rwa_client.search_rwas(
+            asset_type=asset_type,
+            min_price=min_price,
+            max_price=max_price,
+            location=location
+        )
+        
+        # Convert to MarketAsset
+        market_assets = []
+        for rwa in rwas:
+            # Use live valuation if available
+            price = rwa.get("liveValuation", rwa["valuation"])
+            
+            market_asset = MarketAsset(
+                id=f"rwa_{rwa['tokenId']}",
+                name=rwa["name"],
+                asset_type="rwa",
+                collection=rwa["assetType"],
+                price=float(price),
+                currency="USD",
+                chain="cronos",
+                available=rwa["isActive"],
+                metadata={
+                    "rwa_type": rwa["assetType"],
+                    "location": rwa["location"],
+                    "tokenized_amount": rwa["tokenizedAmount"],
+                    "document_hash": rwa["documentHash"],
+                    "owner": rwa["owner"],
+                    "created_at": rwa["createdAt"],
+                    "updated_at": rwa["updatedAt"],
+                    "valuation_source": rwa.get("valuationSource", "stored"),
+                    "source": "rwa_registry"
+                },
+                last_updated=datetime.utcnow().isoformat()
+            )
+            market_assets.append(market_asset)
+        
+        logger.success(f"✅ Found {len(market_assets)} RWAs from RWA Registry")
+        return market_assets
+    
+    async def get_trending_async(
+        self,
+        asset_type: str = "crypto",
+        chain: str = "cronos",
+        limit: int = 5
+    ) -> List[MarketAsset]:
+        """
+        Get trending assets (100% DYNAMIC)
+        
+        Args:
+            asset_type: Type of asset ("crypto", "nft", "rwa")
+            chain: Blockchain network
+            limit: Max results
+        
+        Returns:
+            List of trending assets with real data
+        """
+        logger.info(f"📈 Fetching trending {asset_type} on {chain}")
+        
+        await self._ensure_clients_initialized()
+        
+        try:
+            if asset_type == "crypto":
+                # Get market snapshot with popular symbols
+                snapshot = await self.data_layer.get_market_snapshot(
+                    symbols=["CRO", "BTC", "ETH", "USDC", "DOGE"]
                 )
                 
-                # Convert UnifiedAsset to MarketAsset
-                market_assets = []
-                for ua in unified_assets:
-                    market_asset = self._unified_to_market_asset(ua)
-                    market_assets.append(market_asset)
+                # Convert UnifiedAssets to MarketAssets
+                trending = []
+                for unified_asset in snapshot.assets:
+                    market_asset = MarketAsset(
+                        id=f"crypto_{unified_asset.symbol}",
+                        name=unified_asset.name,
+                        asset_type="crypto",
+                        collection=None,
+                        price=unified_asset.price,
+                        currency="USD",
+                        chain=chain,
+                        available=True,
+                        metadata={
+                            "symbol": unified_asset.symbol,
+                            "volume_24h": unified_asset.volume_24h or 0,
+                            "change_24h": unified_asset.change_24h_percent or 0,
+                            "source": unified_asset.source
+                        },
+                        last_updated=unified_asset.last_updated
+                    )
+                    trending.append(market_asset)
                 
-                logger.info(f"✅ Found {len(market_assets)} real crypto assets from MCP")
-                return market_assets[:10]
-            else:
-                # For NFT/RWA, fallback to mock for now (can extend later)
-                logger.info(f"NFT/RWA search not yet implemented, using mock data")
-                return self._search_mock(asset_type, filters)
+                logger.success(f"✅ Got {len(trending)} trending crypto assets")
+                return trending[:limit]
+            
+            elif asset_type == "nft":
+                # Get popular NFT collections
+                popular = await self.opensea_client.get_popular_collections(limit=limit)
+                return await self._search_nfts({"limit": limit})
+            
+            elif asset_type == "rwa":
+                # Get all RWAs sorted by value
+                all_rwas = await self.rwa_client.get_all_rwas()
+                # Sort by valuation (use live if available)
+                sorted_rwas = sorted(
+                    all_rwas,
+                    key=lambda x: x.get("liveValuation", x["valuation"]),
+                    reverse=True
+                )
                 
+                # Convert top N to MarketAsset
+                return await self._search_rwas({})
+            
         except Exception as e:
-            logger.error(f"Error searching with MCP: {e}, falling back to mock data")
-            return self._search_mock(asset_type, filters)
+            logger.error(f"❌ Error fetching trending {asset_type}: {e}")
+            raise
     
-    async def get_trending_async(self, asset_type: str = "crypto", chain: str = "cronos") -> List[MarketAsset]:
-        """Get trending assets (ASYNC - Real MCP Data)"""
-        logger.info(f"Fetching trending {asset_type} on {chain}")
+    async def get_asset_details_async(self, asset_id: str, asset_type: str) -> Optional[MarketAsset]:
+        """
+        Get detailed information about a specific asset
         
-        if not self.use_real_data or not self.data_layer:
-            assets = self.search(asset_type, {'chain': chain, 'trending': True})
-            return assets[:5]
+        Args:
+            asset_id: Asset identifier
+            asset_type: Type of asset ("crypto", "nft", "rwa")
+        
+        Returns:
+            MarketAsset with full details
+        """
+        logger.info(f"🔎 Getting details for {asset_type} asset: {asset_id}")
+        
+        await self._ensure_clients_initialized()
         
         try:
-            # Get market snapshot with popular symbols
-            snapshot = await self.data_layer.get_market_snapshot(
-                symbols=["CRO_USD", "BTC_USD", "ETH_USD", "MATIC_USD", "BNB_USD"]
-            )
+            if asset_type == "crypto":
+                symbol = asset_id.replace("crypto_", "")
+                result = await self.data_layer.get_asset_by_symbol(symbol)
+                
+                if result:
+                    return MarketAsset(
+                        id=asset_id,
+                        name=result.name,
+                        asset_type="crypto",
+                        collection=None,
+                        price=result.price,
+                        currency="USD",
+                        chain=result.chain,
+                        available=True,
+                        metadata=result.metadata,
+                        last_updated=result.last_updated
+                    )
             
-            # Convert to MarketAsset and sort by volume
-            market_assets = []
-            for ua in snapshot.assets:
-                market_asset = self._unified_to_market_asset(ua)
-                market_assets.append(market_asset)
+            elif asset_type == "nft":
+                collection_slug = asset_id.replace("nft_", "")
+                collection = await self.opensea_client.get_collection(collection_slug)
+                stats = await self.opensea_client.get_collection_stats(collection_slug)
+                
+                if collection and stats:
+                    return MarketAsset(
+                        id=asset_id,
+                        name=collection["name"],
+                        asset_type="nft",
+                        collection=collection_slug,
+                        price=float(stats["floor_price"]) if stats["floor_price"] else 0.0,
+                        currency=stats["floor_price_symbol"],
+                        chain="ethereum",
+                        available=not collection["is_disabled"],
+                        metadata={**collection, "stats": stats, "source": "opensea"},
+                        last_updated=datetime.utcnow().isoformat()
+                    )
             
-            # Sort by 24h change (trending = biggest movers)
-            market_assets.sort(
-                key=lambda x: abs(float(x.metadata.get('change_24h_percent', 0))),
-                reverse=True
-            )
-            
-            logger.info(f"✅ Found {len(market_assets)} trending assets from MCP")
-            return market_assets[:5]
-            
+            elif asset_type == "rwa":
+                token_id = int(asset_id.replace("rwa_", ""))
+                rwa = await self.rwa_client.get_rwa(token_id)
+                
+                if rwa:
+                    price = rwa.get("liveValuation", rwa["valuation"])
+                    return MarketAsset(
+                        id=asset_id,
+                        name=rwa["name"],
+                        asset_type="rwa",
+                        collection=rwa["assetType"],
+                        price=float(price),
+                        currency="USD",
+                        chain="cronos",
+                        available=rwa["isActive"],
+                        metadata={**rwa, "source": "rwa_registry"},
+                        last_updated=datetime.utcnow().isoformat()
+                    )
+        
         except Exception as e:
-            logger.error(f"Error getting trending from MCP: {e}")
-            assets = self.search(asset_type, {'chain': chain, 'trending': True})
-            return assets[:5]
+            logger.error(f"❌ Error getting asset details: {e}")
+            return None
+    
+    # Legacy sync methods (for backward compatibility)
+    def search(self, asset_type: str, filters: Dict = None) -> List[MarketAsset]:
+        """Synchronous wrapper - NOT RECOMMENDED, use search_async instead"""
+        logger.warning("⚠️ Using deprecated sync search() - use search_async() instead")
+        return asyncio.run(self.search_async(asset_type, filters))
     
     def get_trending(self, asset_type: str = "crypto", chain: str = "cronos") -> List[MarketAsset]:
-        """Get trending assets (SYNC wrapper)"""
-        if self.use_real_data:
-            try:
-                loop = asyncio.get_event_loop()
-                return loop.run_until_complete(self.get_trending_async(asset_type, chain))
-            except Exception as e:
-                logger.error(f"Error in async trending: {e}")
-        
-        assets = self.search(asset_type, {'chain': chain, 'trending': True})
-        return assets[:5]
-    
-    def _unified_to_market_asset(self, unified: UnifiedAsset) -> MarketAsset:
-        """Convert UnifiedAsset from data layer to MarketAsset"""
-        return MarketAsset(
-            id=unified.id,
-            name=unified.name,
-            asset_type=unified.asset_type,
-            collection=unified.collection,
-            price=unified.price,
-            currency=unified.currency,
-            chain=unified.chain,
-            available=unified.available,
-            metadata={
-                "source": unified.source,
-                "volume_24h": unified.volume_24h,
-                "high_24h": unified.high_24h,
-                "low_24h": unified.low_24h,
-                "change_24h_percent": unified.change_24h_percent,
-                "symbol": unified.symbol,
-                **unified.metadata
-            },
-            last_updated=unified.last_updated
-        )
-    
-    def get_asset_details(self, asset_id: str) -> Optional[MarketAsset]:
-        """Get detailed information about a specific asset"""
-        logger.info(f"Fetching details for asset: {asset_id}")
-        
-        # Mock implementation
-        return self._generate_mock_asset("nft", {})
-    
-    def get_trending(self, asset_type: str = "nft", chain: str = "cronos") -> List[MarketAsset]:
-        """Get trending assets"""
-        logger.info(f"Fetching trending {asset_type} on {chain}")
-        
-        assets = self.search(asset_type, {'chain': chain, 'trending': True})
-        return assets[:5]
-    
-    def _generate_mock_asset(self, asset_type: str, filters: Dict) -> MarketAsset:
-        """Generate a mock asset for testing"""
-        asset_id = f"{asset_type}_{random.randint(1000, 9999)}"
-        
-        # Price ranges based on asset type
-        price_ranges = {
-            'nft': (10, 500),
-            'rwa': (50, 10000),
-            'token': (0.1, 100)
-        }
-        
-        min_price, max_price = price_ranges.get(asset_type, (10, 500))
-        
-        # Adjust based on filters
-        if filters.get('max_price'):
-            max_price = min(max_price, filters['max_price'])
-        if filters.get('min_price'):
-            min_price = max(min_price, filters['min_price'])
-        
-        price = round(random.uniform(min_price, max_price), 2)
-        
-        # Select collection
-        collection = filters.get('collection') or random.choice(self.mock_collections)
-        
-        # Select chain
-        chain = filters.get('chain', random.choice(['cronos', 'ethereum', 'polygon']))
-        
-        # Generate metadata
-        metadata = self._generate_metadata(asset_type)
-        
-        return MarketAsset(
-            id=asset_id,
-            name=f"{collection} #{random.randint(1, 10000)}",
-            asset_type=asset_type,
-            collection=collection,
-            price=price,
-            currency="USD",
-            chain=chain,
-            available=True,
-            metadata=metadata,
-            last_updated=datetime.now().isoformat()
-        )
-    
-    def _generate_metadata(self, asset_type: str) -> Dict:
-        """Generate mock metadata"""
-        if asset_type == "nft":
-            return {
-                "rarity": random.choice(["common", "rare", "epic", "legendary"]),
-                "traits": random.randint(3, 8),
-                "creator": f"Artist{random.randint(1, 100)}"
-            }
-        elif asset_type == "rwa":
-            return {
-                "location": random.choice(["NYC", "London", "Tokyo", "Dubai"]),
-                "asset_class": random.choice(["real_estate", "commodities", "bonds"]),
-                "annual_yield": f"{random.uniform(3, 12):.2f}%"
-            }
-        else:
-            return {
-                "market_cap": f"${random.randint(1000000, 100000000):,}",
-                "24h_volume": f"${random.randint(10000, 1000000):,}"
-            }
-    
-    def _matches_filters(self, asset: MarketAsset, filters: Dict) -> bool:
-        """Check if asset matches filter criteria"""
-        if filters.get('max_price') and asset.price > filters['max_price']:
-            return False
-        
-        if filters.get('min_price') and asset.price < filters['min_price']:
-            return False
-        
-        if filters.get('chain') and asset.chain != filters['chain']:
-            return False
-        
-        if filters.get('collection') and asset.collection != filters['collection']:
-            return False
-        
-        return True
-    
-    def format_asset_list(self, assets: List[MarketAsset]) -> str:
-        """Format asset list as human-readable string"""
-        if not assets:
-            return "No assets found."
-        
-        output = f"\nFound {len(assets)} assets:\n"
-        output += "=" * 80 + "\n\n"
-        
-        for i, asset in enumerate(assets, 1):
-            output += f"{i}. {asset.name}\n"
-            output += f"   ID: {asset.id}\n"
-            output += f"   Price: ${asset.price} {asset.currency}\n"
-            output += f"   Chain: {asset.chain.upper()}\n"
-            output += f"   Collection: {asset.collection}\n"
-            
-            if asset.metadata:
-                output += f"   Metadata: "
-                output += ", ".join([f"{k}={v}" for k, v in asset.metadata.items()])
-                output += "\n"
-            
-            output += "\n"
-        
-        return output
+        """Synchronous wrapper - NOT RECOMMENDED, use get_trending_async() instead"""
+        logger.warning("⚠️ Using deprecated sync get_trending() - use get_trending_async() instead")
+        return asyncio.run(self.get_trending_async(asset_type, chain))
 
 
-# Test function
-def test_market_data_agent():
-    """Test the market data agent with sample queries"""
+# Example usage / test
+async def main():
+    """Test Market Data Agent with all data sources"""
+    logger.info("=" * 60)
+    logger.info("🧪 Testing Market Data Agent (100% DYNAMIC)")
+    logger.info("=" * 60)
+    
     agent = MarketDataAgent()
     
-    print("\n" + "="*80)
-    print("MARKET DATA AGENT - TEST RESULTS")
-    print("="*80 + "\n")
+    # Test 1: Search crypto
+    logger.info("\n1️⃣ Searching crypto assets...")
+    crypto_assets = await agent.search_async("crypto", {"query": "CRO"})
+    for asset in crypto_assets[:3]:
+        logger.info(f"   • {asset.name}: ${asset.price:.6f} ({asset.metadata['source']})")
     
-    # Test 1: Search for cheap NFTs
-    print("Test 1: Search for NFTs under $100")
-    print("-" * 80)
-    results = agent.search("nft", {"max_price": 100, "sort_by": "price_asc"})
-    print(agent.format_asset_list(results))
+    # Test 2: Search NFTs
+    logger.info("\n2️⃣ Searching NFT collections...")
+    nft_assets = await agent.search_async("nft", {"limit": 3})
+    for asset in nft_assets:
+        logger.info(
+            f"   • {asset.name}: {asset.price} {asset.currency} "
+            f"({asset.metadata.get('num_owners', 0)} owners)"
+        )
     
-    # Test 2: Search for RWAs on Cronos
-    print("\nTest 2: Search for RWAs on Cronos")
-    print("-" * 80)
-    results = agent.search("rwa", {"chain": "cronos"})
-    print(agent.format_asset_list(results[:3]))  # Show first 3
+    # Test 3: Search RWAs
+    logger.info("\n3️⃣ Searching RWA assets...")
+    rwa_assets = await agent.search_async("rwa", {})
+    for asset in rwa_assets:
+        logger.info(
+            f"   • {asset.name}: ${asset.price:,.2f} "
+            f"({asset.metadata['rwa_type']}) - {asset.metadata['location'][:50]}"
+        )
     
-    # Test 3: Get trending
-    print("\nTest 3: Get trending NFTs on Cronos")
-    print("-" * 80)
-    results = agent.get_trending("nft", "cronos")
-    print(agent.format_asset_list(results))
+    # Test 4: Get trending
+    logger.info("\n4️⃣ Getting trending crypto...")
+    trending = await agent.get_trending_async("crypto", limit=3)
+    for asset in trending:
+        change = asset.metadata.get('change_24h', 0)
+        logger.info(f"   • {asset.name}: ${asset.price:.6f} ({change:+.2f}%)")
+    
+    logger.info("\n" + "=" * 60)
+    logger.success("✅ Market Data Agent Test Complete - ALL DYNAMIC!")
+    logger.info("=" * 60)
 
 
 if __name__ == "__main__":
-    test_market_data_agent()
+    asyncio.run(main())

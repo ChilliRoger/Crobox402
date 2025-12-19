@@ -173,8 +173,17 @@ class CronosPaymentVerifier:
         """
         logger.info(f"Verifying transaction: {tx_hash}")
         
-        if not WEB3_AVAILABLE or not self.connected:
-            return self._mock_verification(tx_hash, expected_recipient, expected_amount)
+        if not WEB3_AVAILABLE:
+            raise Exception(
+                "Web3 not available - cannot verify transactions. "
+                "Install with: pip install web3"
+            )
+        
+        if not self.connected:
+            raise Exception(
+                f"Not connected to Cronos RPC at {self.rpc_url}. "
+                "Check your CRONOS_RPC_URL configuration."
+            )
         
         try:
             # Get transaction receipt
@@ -311,8 +320,17 @@ class CronosPaymentVerifier:
         Returns:
             Verification result dict
         """
-        if not WEB3_AVAILABLE or not self.connected:
-            return self._mock_verification(tx_hash, expected_recipient, expected_amount, is_erc20=True)
+        if not WEB3_AVAILABLE:
+            raise Exception(
+                "Web3 not available - cannot verify USDC transfers. "
+                "Install with: pip install web3"
+            )
+        
+        if not self.connected:
+            raise Exception(
+                f"Not connected to Cronos RPC at {self.rpc_url}. "
+                "Check your CRONOS_RPC_URL configuration."
+            )
         
         try:
             # Get transaction receipt

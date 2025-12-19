@@ -18,10 +18,12 @@ from loguru import logger
 import hashlib
 import time
 
-# Add agents directory to path
+# Add agents and backend directories to path
 sys.path.append(str(Path(__file__).parent.parent / "agents"))
+sys.path.append(str(Path(__file__).parent))
 
 from payment_intent_agent import PaymentIntentAgent, PaymentIntent
+from cronos_verifier import CronosPaymentVerifier
 
 # Configure logger
 logger.add("logs/x402_server.log", rotation="500 MB", retention="10 days")
@@ -59,6 +61,15 @@ FACILITATOR_URL = os.getenv("X402_FACILITATOR_URL", "https://x402.org/facilitato
 
 # Initialize payment intent agent
 payment_agent = PaymentIntentAgent(payment_address=WALLET_ADDRESS)
+
+# Initialize Cronos payment verifier for on-chain verification
+payment_verifier = CronosPaymentVerifier(
+    rpc_url=CRONOS_TESTNET_CONFIG["rpc_url"],
+    chain_id=CRONOS_TESTNET_CONFIG["chain_id"],
+    min_confirmations=int(os.getenv("MIN_CONFIRMATIONS", "3")),
+    payment_gateway_address=os.getenv("PAYMENT_GATEWAY_ADDRESS"),
+    batch_processor_address=os.getenv("BATCH_PROCESSOR_ADDRESS")
+)
 
 # In-memory storage for payment records (use database in production)
 payment_records: Dict[str, Dict[str, Any]] = {}
@@ -261,20 +272,25 @@ async def verify_payment(payment_id: str, proof: PaymentProof):
             detail="Payment intent has expired"
         )
     
-    # TODO: Step 4 - Add actual on-chain verification using web3.py
-    # For now, we simulate verification (mock mode)
-    logger.warning("Running in MOCK mode - on-chain verification not yet implemented")
+    # REAL ON-CHAIN VERIFICATION using Cronos blockchain
+    logger.info(f"🔍 Verifying payment on-chain for {payment_id}")
+    logger.info(f"   TX Hash: {proof.tx_hash}")
+    logger.info(f"   Expected recipient: {WALLET_ADDRESS}")
+    logger.info(f"   Expected amount: {intent.amount} CRO")
     
-    # In Step 4, we'll add:
-    # - web3.py integration with Cronos RPC
-    # - Transaction receipt verification
-    # - Amount and recipient validation
-    # - Smart contract event parsing
+    # Verify transaction on Cronos blockchain
+    verification_result = payment_verifier.verify_transaction(
+        tx_hash=proof.tx_hash,
+        expected_recipient=WALLET_ADDRESS,
+        expected_amount=intent.amount,
+        expected_sender=intent.buyer_address if hasattr(intent, 'buyer_address') else None,
+        tolerance=0.01  # 1% tolerance for gas variations
+    )
     
-    mock_verified = True  # Simulated verification
-    
-    if mock_verified:
-        # Mark payment as verified
+    if verification_result.get("verified"):
+        # Payment verified on-chain!
+        logger.success(f"✅ Payment {payment_id} VERIFIED on Cronos blockchain")
+        
         payment_record = {
             "payment_id": payment_id,
             "status": "verified",
@@ -284,8 +300,15 @@ async def verify_payment(payment_id: str, proof: PaymentProof):
             "tx_hash": proof.tx_hash,
             "explorer_url": f"{CRONOS_TESTNET_CONFIG['explorer']}/tx/{proof.tx_hash}",
             "network": CRONOS_TESTNET_CONFIG["network"],
-            "verified_on_chain": False,  # Will be True in Step 4
-            "mock_mode": True
+            "verified_on_chain": True,  # ✅ Real on-chain verification
+            "verification_details": {
+                "confirmations": verification_result.get("confirmations", 0),
+                "block_number": verification_result.get("block_number"),
+                "amount_verified": verification_result.get("amount_verified"),
+                "recipient_verified": verification_result.get("recipient_verified"),
+                "sender": verification_result.get("sender"),
+                "gas_used": verification_result.get("gas_used")
+            }
         }
         
         payment_records[payment_id] = payment_record
@@ -293,7 +316,9 @@ async def verify_payment(payment_id: str, proof: PaymentProof):
         # Remove from active intents
         del active_intents[payment_id]
         
-        logger.info(f"Payment {payment_id} verified successfully (MOCK)")
+        logger.info(f"✅ Payment {payment_id} completed successfully")
+        logger.info(f"   Confirmations: {verification_result.get('confirmations', 0)}")
+        logger.info(f"   Block: {verification_result.get('block_number')}")
         
         return {
             "status": "paid",
@@ -302,15 +327,21 @@ async def verify_payment(payment_id: str, proof: PaymentProof):
             "amount": intent.amount,
             "asset": intent.metadata.get("asset_name", "Unknown"),
             "verified": True,
-            "message": "Payment successfully verified (MOCK - on-chain verification in Step 4)",
+            "on_chain_verified": True,
+            "confirmations": verification_result.get("confirmations", 0),
+            "block_number": verification_result.get("block_number"),
+            "message": "Payment successfully verified on Cronos blockchain",
             "explorer_url": payment_record["explorer_url"],
             "timestamp": payment_record["verified_at"]
         }
     else:
-        logger.error(f"Payment verification failed for {payment_id}")
+        # Verification failed
+        error = verification_result.get("error", "Unknown verification error")
+        logger.error(f"❌ Payment verification failed for {payment_id}: {error}")
+        
         raise HTTPException(
             status_code=400,
-            detail="Payment verification failed - transaction not found or invalid"
+            detail=f"Payment verification failed: {error}. Please ensure you sent the correct amount to the correct address."
         )
 
 
