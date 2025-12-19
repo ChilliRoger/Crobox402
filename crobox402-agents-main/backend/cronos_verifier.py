@@ -1,59 +1,154 @@
 """
 Cronos Blockchain Payment Verifier
 On-chain transaction verification for x402 payments
-Uses web3.py to validate payments on Cronos EVM
+Uses web3.py to validate payments on Cronos EVM and interact with smart contracts
 """
 
+import os
 from typing import Dict, Any, Optional
 from decimal import Decimal
 from loguru import logger
 import time
+import json
 
-# web3.py will be installed in Step 4
+# web3.py
 try:
     from web3 import Web3
-    from web3.exceptions import TransactionNotFound
+    from web3.exceptions import TransactionNotFound, ContractLogicError
     WEB3_AVAILABLE = True
 except ImportError:
     logger.warning("web3.py not installed - running in MOCK mode")
+    logger.warning("Install with: pip install web3")
     WEB3_AVAILABLE = False
 
 
 class CronosPaymentVerifier:
-    """Verifies payments on Cronos blockchain"""
+    """Verifies payments on Cronos blockchain and interacts with payment contracts"""
     
     def __init__(
         self,
-        rpc_url: str = "https://evm-t3.cronos.org",
+        rpc_url: str = None,
         chain_id: int = 338,
-        min_confirmations: int = 3
+        min_confirmations: int = 3,
+        payment_gateway_address: str = None,
+        batch_processor_address: str = None
     ):
         """
         Initialize Cronos payment verifier
         
         Args:
-            rpc_url: Cronos testnet RPC endpoint
+            rpc_url: Cronos testnet RPC endpoint (defaults to env or public RPC)
             chain_id: Cronos testnet chain ID (338)
             min_confirmations: Minimum confirmations before accepting payment
+            payment_gateway_address: Deployed PaymentGateway contract address
+            batch_processor_address: Deployed BatchPaymentProcessor contract address
         """
-        self.rpc_url = rpc_url
+        self.rpc_url = rpc_url or os.getenv("CRONOS_RPC_URL", "https://evm-t3.cronos.org")
         self.chain_id = chain_id
         self.min_confirmations = min_confirmations
+        self.payment_gateway_address = payment_gateway_address or os.getenv("PAYMENT_GATEWAY_ADDRESS")
+        self.batch_processor_address = batch_processor_address or os.getenv("BATCH_PROCESSOR_ADDRESS")
         
         if WEB3_AVAILABLE:
-            self.w3 = Web3(Web3.HTTPProvider(rpc_url))
+            self.w3 = Web3(Web3.HTTPProvider(self.rpc_url))
             self.connected = self.w3.is_connected()
             
             if self.connected:
-                logger.info(f"Connected to Cronos at {rpc_url}")
+                logger.info(f"Connected to Cronos at {self.rpc_url}")
                 logger.info(f"Chain ID: {self.chain_id}")
                 logger.info(f"Latest block: {self.w3.eth.block_number}")
+                
+                # Load contract ABIs if addresses provided
+                if self.payment_gateway_address:
+                    self._load_payment_gateway()
+                if self.batch_processor_address:
+                    self._load_batch_processor()
             else:
-                logger.error(f"Failed to connect to Cronos at {rpc_url}")
+                logger.error(f"Failed to connect to Cronos at {self.rpc_url}")
         else:
             self.w3 = None
             self.connected = False
             logger.warning("Web3 not available - running in MOCK mode")
+    
+    def _load_payment_gateway(self):
+        """Load PaymentGateway contract"""
+        try:
+            # Minimal ABI for PaymentGateway
+            payment_gateway_abi = [
+                {
+                    "inputs": [{"internalType": "bytes32", "name": "intentId", "type": "bytes32"}],
+                    "name": "getIntent",
+                    "outputs": [
+                        {"internalType": "bytes32", "name": "intentId", "type": "bytes32"},
+                        {"internalType": "address", "name": "buyer", "type": "address"},
+                        {"internalType": "address", "name": "seller", "type": "address"},
+                        {"internalType": "uint256", "name": "amount", "type": "uint256"},
+                        {"internalType": "uint256", "name": "createdAt", "type": "uint256"},
+                        {"internalType": "uint256", "name": "expiresAt", "type": "uint256"},
+                        {"internalType": "uint8", "name": "status", "type": "uint8"},
+                        {"internalType": "string", "name": "assetId", "type": "string"},
+                        {"internalType": "string", "name": "metadata", "type": "string"}
+                    ],
+                    "stateMutability": "view",
+                    "type": "function"
+                },
+                {
+                    "inputs": [{"internalType": "bytes32", "name": "intentId", "type": "bytes32"}],
+                    "name": "isPaid",
+                    "outputs": [{"internalType": "bool", "name": "", "type": "bool"}],
+                    "stateMutability": "view",
+                    "type": "function"
+                },
+                {
+                    "inputs": [],
+                    "name": "getStats",
+                    "outputs": [
+                        {"internalType": "uint256", "name": "volume", "type": "uint256"},
+                        {"internalType": "uint256", "name": "fees", "type": "uint256"},
+                        {"internalType": "uint256", "name": "fee", "type": "uint256"}
+                    ],
+                    "stateMutability": "view",
+                    "type": "function"
+                }
+            ]
+            
+            self.payment_gateway = self.w3.eth.contract(
+                address=Web3.to_checksum_address(self.payment_gateway_address),
+                abi=payment_gateway_abi
+            )
+            logger.info(f"PaymentGateway contract loaded at {self.payment_gateway_address}")
+        except Exception as e:
+            logger.error(f"Failed to load PaymentGateway contract: {e}")
+            self.payment_gateway = None
+    
+    def _load_batch_processor(self):
+        """Load BatchPaymentProcessor contract"""
+        try:
+            # Minimal ABI for BatchPaymentProcessor
+            batch_processor_abi = [
+                {
+                    "inputs": [{"internalType": "bytes32", "name": "batchId", "type": "bytes32"}],
+                    "name": "getBatch",
+                    "outputs": [
+                        {"internalType": "address", "name": "buyer", "type": "address"},
+                        {"internalType": "address", "name": "seller", "type": "address"},
+                        {"internalType": "uint256", "name": "totalAmount", "type": "uint256"},
+                        {"internalType": "uint256", "name": "itemCount", "type": "uint256"},
+                        {"internalType": "bool", "name": "executed", "type": "bool"}
+                    ],
+                    "stateMutability": "view",
+                    "type": "function"
+                }
+            ]
+            
+            self.batch_processor = self.w3.eth.contract(
+                address=Web3.to_checksum_address(self.batch_processor_address),
+                abi=batch_processor_abi
+            )
+            logger.info(f"BatchPaymentProcessor contract loaded at {self.batch_processor_address}")
+        except Exception as e:
+            logger.error(f"Failed to load BatchPaymentProcessor contract: {e}")
+            self.batch_processor = None
     
     def verify_transaction(
         self,
@@ -387,6 +482,160 @@ class CronosPaymentVerifier:
             "mock": True,
             "warning": "This is a MOCK verification - web3.py not installed"
         }
+    
+    # ========================================================================
+    # Smart Contract Interaction Methods
+    # ========================================================================
+    
+    def check_payment_intent(self, intent_id: str) -> Dict[str, Any]:
+        """
+        Check payment intent status on PaymentGateway contract
+        
+        Args:
+            intent_id: Payment intent ID (hex string)
+        
+        Returns:
+            Dict with intent details or error
+        """
+        if not WEB3_AVAILABLE or not self.connected:
+            return {"error": "Web3 not available", "mock": True}
+        
+        if not hasattr(self, 'payment_gateway') or self.payment_gateway is None:
+            return {"error": "PaymentGateway contract not loaded"}
+        
+        try:
+            # Convert intent ID to bytes32
+            if isinstance(intent_id, str):
+                if intent_id.startswith('0x'):
+                    intent_id_bytes = bytes.fromhex(intent_id[2:])
+                else:
+                    intent_id_bytes = bytes.fromhex(intent_id)
+            else:
+                intent_id_bytes = intent_id
+            
+            # Pad to 32 bytes
+            intent_id_bytes32 = intent_id_bytes.ljust(32, b'\x00')
+            
+            # Call contract
+            intent = self.payment_gateway.functions.getIntent(intent_id_bytes32).call()
+            
+            status_names = ["Pending", "Paid", "Released", "Refunded", "Expired"]
+            
+            return {
+                "intent_id": "0x" + intent[0].hex(),
+                "buyer": intent[1],
+                "seller": intent[2],
+                "amount": float(self.w3.from_wei(intent[3], 'ether')),
+                "created_at": intent[4],
+                "expires_at": intent[5],
+                "status": status_names[intent[6]] if intent[6] < len(status_names) else "Unknown",
+                "status_code": intent[6],
+                "asset_id": intent[7],
+                "metadata": intent[8]
+            }
+        except Exception as e:
+            logger.error(f"Error checking payment intent: {e}")
+            return {"error": str(e)}
+    
+    def is_payment_intent_paid(self, intent_id: str) -> bool:
+        """
+        Check if payment intent is paid
+        
+        Args:
+            intent_id: Payment intent ID
+        
+        Returns:
+            True if paid, False otherwise
+        """
+        if not WEB3_AVAILABLE or not self.connected:
+            return False
+        
+        if not hasattr(self, 'payment_gateway') or self.payment_gateway is None:
+            return False
+        
+        try:
+            # Convert to bytes32
+            if isinstance(intent_id, str):
+                if intent_id.startswith('0x'):
+                    intent_id_bytes = bytes.fromhex(intent_id[2:])
+                else:
+                    intent_id_bytes = bytes.fromhex(intent_id)
+                intent_id_bytes32 = intent_id_bytes.ljust(32, b'\x00')
+            else:
+                intent_id_bytes32 = intent_id
+            
+            return self.payment_gateway.functions.isPaid(intent_id_bytes32).call()
+        except Exception as e:
+            logger.error(f"Error checking if paid: {e}")
+            return False
+    
+    def get_contract_stats(self) -> Dict[str, Any]:
+        """
+        Get PaymentGateway contract statistics
+        
+        Returns:
+            Dict with volume, fees, and platform fee
+        """
+        if not WEB3_AVAILABLE or not self.connected:
+            return {"error": "Web3 not available", "mock": True}
+        
+        if not hasattr(self, 'payment_gateway') or self.payment_gateway is None:
+            return {"error": "PaymentGateway contract not loaded"}
+        
+        try:
+            stats = self.payment_gateway.functions.getStats().call()
+            
+            return {
+                "total_volume": float(self.w3.from_wei(stats[0], 'ether')),
+                "total_fees": float(self.w3.from_wei(stats[1], 'ether')),
+                "platform_fee_bps": stats[2],
+                "platform_fee_percent": stats[2] / 100,
+                "currency": "CRO"
+            }
+        except Exception as e:
+            logger.error(f"Error getting contract stats: {e}")
+            return {"error": str(e)}
+    
+    def check_batch_payment(self, batch_id: str) -> Dict[str, Any]:
+        """
+        Check batch payment status
+        
+        Args:
+            batch_id: Batch payment ID
+        
+        Returns:
+            Dict with batch details or error
+        """
+        if not WEB3_AVAILABLE or not self.connected:
+            return {"error": "Web3 not available", "mock": True}
+        
+        if not hasattr(self, 'batch_processor') or self.batch_processor is None:
+            return {"error": "BatchPaymentProcessor contract not loaded"}
+        
+        try:
+            # Convert to bytes32
+            if isinstance(batch_id, str):
+                if batch_id.startswith('0x'):
+                    batch_id_bytes = bytes.fromhex(batch_id[2:])
+                else:
+                    batch_id_bytes = bytes.fromhex(batch_id)
+                batch_id_bytes32 = batch_id_bytes.ljust(32, b'\x00')
+            else:
+                batch_id_bytes32 = batch_id
+            
+            batch = self.batch_processor.functions.getBatch(batch_id_bytes32).call()
+            
+            return {
+                "buyer": batch[0],
+                "seller": batch[1],
+                "total_amount": float(self.w3.from_wei(batch[2], 'ether')),
+                "item_count": batch[3],
+                "executed": batch[4],
+                "currency": "CRO"
+            }
+        except Exception as e:
+            logger.error(f"Error checking batch payment: {e}")
+            return {"error": str(e)}
 
 
 # Singleton instance
@@ -399,3 +648,4 @@ def get_verifier() -> CronosPaymentVerifier:
     if _verifier is None:
         _verifier = CronosPaymentVerifier()
     return _verifier
+
