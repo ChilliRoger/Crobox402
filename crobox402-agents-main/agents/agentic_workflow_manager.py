@@ -631,5 +631,374 @@ async def demo_workflows():
     performance_tracker.log_metrics()
 
 
+    async def create_limit_order_workflow(
+        self,
+        asset_id: str,
+        target_price: float,
+        quantity: int,
+        order_type: str = "buy",  # "buy" or "sell"
+        expires_hours: int = 24
+    ) -> Workflow:
+        """
+        Create a limit order workflow
+        Automatically executes when price reaches target
+        """
+        workflow_id = f"limit_order_{uuid.uuid4().hex[:8]}"
+        
+        steps = [
+            WorkflowStep(
+                name="validate_limit_order",
+                action=self._validate_limit_order,
+                params={
+                    "asset_id": asset_id,
+                    "target_price": target_price,
+                    "quantity": quantity,
+                    "order_type": order_type
+                },
+                required=True
+            ),
+            WorkflowStep(
+                name="monitor_price",
+                action=self._monitor_price_condition,
+                params={
+                    "asset_id": asset_id,
+                    "target_price": target_price,
+                    "order_type": order_type,
+                    "duration_hours": expires_hours
+                },
+                required=True,
+                timeout=expires_hours * 3600  # Convert to seconds
+            ),
+            WorkflowStep(
+                name="execute_order",
+                action=self._execute_limit_order,
+                params={
+                    "asset_id": asset_id,
+                    "quantity": quantity,
+                    "order_type": order_type,
+                    "limit_price": target_price
+                },
+                required=True
+            ),
+            WorkflowStep(
+                name="verify_execution",
+                action=self._verify_order_execution,
+                params={"workflow_id": workflow_id},
+                required=True
+            ),
+            WorkflowStep(
+                name="log_order",
+                action=self._log_limit_order,
+                params={"workflow_id": workflow_id},
+                required=False
+            )
+        ]
+        
+        return Workflow(
+            workflow_id=workflow_id,
+            name=f"Limit {order_type.upper()} Order",
+            steps=steps,
+            status=WorkflowStatus.PENDING,
+            metadata={
+                "asset_id": asset_id,
+                "target_price": target_price,
+                "quantity": quantity,
+                "order_type": order_type,
+                "expires_hours": expires_hours
+            }
+        )
+    
+    async def create_stop_loss_workflow(
+        self,
+        asset_id: str,
+        stop_price: float,
+        quantity: int,
+        trailing_percent: Optional[float] = None
+    ) -> Workflow:
+        """
+        Create a stop-loss workflow
+        Automatically sells when price drops to stop_price
+        Optional trailing stop-loss (follows price up, triggers on drop)
+        """
+        workflow_id = f"stop_loss_{uuid.uuid4().hex[:8]}"
+        
+        steps = [
+            WorkflowStep(
+                name="validate_stop_loss",
+                action=self._validate_stop_loss,
+                params={
+                    "asset_id": asset_id,
+                    "stop_price": stop_price,
+                    "quantity": quantity,
+                    "trailing_percent": trailing_percent
+                },
+                required=True
+            ),
+            WorkflowStep(
+                name="monitor_stop_condition",
+                action=self._monitor_stop_condition,
+                params={
+                    "asset_id": asset_id,
+                    "stop_price": stop_price,
+                    "trailing_percent": trailing_percent
+                },
+                required=True,
+                timeout=86400  # 24 hours
+            ),
+            WorkflowStep(
+                name="execute_stop_loss",
+                action=self._execute_stop_loss,
+                params={
+                    "asset_id": asset_id,
+                    "quantity": quantity,
+                    "stop_price": stop_price
+                },
+                required=True
+            ),
+            WorkflowStep(
+                name="verify_execution",
+                action=self._verify_order_execution,
+                params={"workflow_id": workflow_id},
+                required=True
+            ),
+            WorkflowStep(
+                name="log_stop_loss",
+                action=self._log_stop_loss,
+                params={"workflow_id": workflow_id},
+                required=False
+            )
+        ]
+        
+        return Workflow(
+            workflow_id=workflow_id,
+            name="Stop-Loss Order",
+            steps=steps,
+            status=WorkflowStatus.PENDING,
+            metadata={
+                "asset_id": asset_id,
+                "stop_price": stop_price,
+                "quantity": quantity,
+                "trailing_percent": trailing_percent
+            }
+        )
+    
+    async def create_portfolio_rebalance_workflow(
+        self,
+        target_allocation: Dict[str, float],  # asset_id -> percentage
+        total_value: float,
+        rebalance_threshold: float = 5.0  # Trigger rebalance if drift > 5%
+    ) -> Workflow:
+        """
+        Create a portfolio rebalancing workflow
+        Automatically rebalances to maintain target allocation
+        """
+        workflow_id = f"rebalance_{uuid.uuid4().hex[:8]}"
+        
+        steps = [
+            WorkflowStep(
+                name="analyze_current_allocation",
+                action=self._analyze_portfolio_allocation,
+                params={
+                    "target_allocation": target_allocation,
+                    "total_value": total_value
+                },
+                required=True
+            ),
+            WorkflowStep(
+                name="calculate_rebalance_trades",
+                action=self._calculate_rebalance_trades,
+                params={
+                    "target_allocation": target_allocation,
+                    "rebalance_threshold": rebalance_threshold
+                },
+                required=True
+            ),
+            WorkflowStep(
+                name="execute_rebalance_trades",
+                action=self._execute_rebalance_trades,
+                params={"workflow_id": workflow_id},
+                required=True
+            ),
+            WorkflowStep(
+                name="verify_new_allocation",
+                action=self._verify_portfolio_allocation,
+                params={"target_allocation": target_allocation},
+                required=True
+            ),
+            WorkflowStep(
+                name="log_rebalance",
+                action=self._log_portfolio_rebalance,
+                params={"workflow_id": workflow_id},
+                required=False
+            )
+        ]
+        
+        return Workflow(
+            workflow_id=workflow_id,
+            name="Portfolio Rebalance",
+            steps=steps,
+            status=WorkflowStatus.PENDING,
+            metadata={
+                "target_allocation": target_allocation,
+                "total_value": total_value,
+                "rebalance_threshold": rebalance_threshold
+            }
+        )
+    
+    # Helper methods for advanced workflows
+    
+    async def _validate_limit_order(self, asset_id, target_price, quantity, order_type, context=None):
+        """Validate limit order parameters"""
+        logger.info(f"Validating limit order: {order_type} {quantity} of {asset_id} at ${target_price}")
+        # Add real validation logic here
+        return {
+            "validated": True,
+            "asset_id": asset_id,
+            "target_price": target_price,
+            "quantity": quantity,
+            "order_type": order_type
+        }
+    
+    async def _monitor_price_condition(self, asset_id, target_price, order_type, duration_hours, context=None):
+        """Monitor price until target is reached or timeout"""
+        logger.info(f"Monitoring {asset_id} for {order_type} at ${target_price}")
+        # In real implementation, this would continuously check price
+        # For demo, we'll simulate immediate trigger
+        await asyncio.sleep(1)
+        return {
+            "triggered": True,
+            "current_price": target_price,
+            "timestamp": datetime.now().isoformat()
+        }
+    
+    async def _execute_limit_order(self, asset_id, quantity, order_type, limit_price, context=None):
+        """Execute the limit order"""
+        logger.info(f"Executing {order_type} order: {quantity} of {asset_id} at ${limit_price}")
+        # Call x402 payment or DEX contract
+        return {
+            "executed": True,
+            "asset_id": asset_id,
+            "quantity": quantity,
+            "price": limit_price,
+            "total": quantity * limit_price,
+            "tx_hash": f"0x{uuid.uuid4().hex[:16]}"
+        }
+    
+    async def _validate_stop_loss(self, asset_id, stop_price, quantity, trailing_percent, context=None):
+        """Validate stop-loss parameters"""
+        logger.info(f"Validating stop-loss: {asset_id} at ${stop_price}")
+        if trailing_percent:
+            logger.info(f"Trailing stop: {trailing_percent}%")
+        return {"validated": True}
+    
+    async def _monitor_stop_condition(self, asset_id, stop_price, trailing_percent, context=None):
+        """Monitor for stop-loss trigger"""
+        logger.info(f"Monitoring stop-loss condition for {asset_id}")
+        # In real implementation, continuously monitor price
+        await asyncio.sleep(1)
+        return {
+            "triggered": True,
+            "trigger_price": stop_price,
+            "timestamp": datetime.now().isoformat()
+        }
+    
+    async def _execute_stop_loss(self, asset_id, quantity, stop_price, context=None):
+        """Execute stop-loss sell"""
+        logger.info(f"Executing stop-loss: Selling {quantity} of {asset_id}")
+        return {
+            "executed": True,
+            "asset_id": asset_id,
+            "quantity": quantity,
+            "price": stop_price,
+            "tx_hash": f"0x{uuid.uuid4().hex[:16]}"
+        }
+    
+    async def _verify_order_execution(self, workflow_id, context=None):
+        """Verify order was executed successfully"""
+        logger.info(f"Verifying order execution for {workflow_id}")
+        return {"verified": True, "confirmations": 3}
+    
+    async def _log_limit_order(self, workflow_id, context=None):
+        """Log limit order execution"""
+        logger.info(f"Logging limit order {workflow_id}")
+        return {"logged": True}
+    
+    async def _log_stop_loss(self, workflow_id, context=None):
+        """Log stop-loss execution"""
+        logger.info(f"Logging stop-loss {workflow_id}")
+        return {"logged": True}
+    
+    async def _analyze_portfolio_allocation(self, target_allocation, total_value, context=None):
+        """Analyze current portfolio allocation"""
+        logger.info(f"Analyzing portfolio allocation (target value: ${total_value:,.2f})")
+        # Simulate current allocation
+        current_allocation = {
+            asset_id: percent * 0.9  # Simulate 10% drift
+            for asset_id, percent in target_allocation.items()
+        }
+        return {
+            "current_allocation": current_allocation,
+            "target_allocation": target_allocation,
+            "total_value": total_value
+        }
+    
+    async def _calculate_rebalance_trades(self, target_allocation, rebalance_threshold, context=None):
+        """Calculate trades needed to rebalance"""
+        logger.info("Calculating rebalance trades...")
+        results = context.get("workflow", {}).get("results", {})
+        current = results.get("analyze_current_allocation", {}).get("current_allocation", {})
+        
+        trades = []
+        for asset_id, target_percent in target_allocation.items():
+            current_percent = current.get(asset_id, 0)
+            drift = abs(target_percent - current_percent)
+            
+            if drift > rebalance_threshold:
+                action = "buy" if current_percent < target_percent else "sell"
+                amount = drift  # Simplified
+                trades.append({
+                    "asset_id": asset_id,
+                    "action": action,
+                    "amount": amount,
+                    "drift": drift
+                })
+        
+        return {"trades": trades, "trade_count": len(trades)}
+    
+    async def _execute_rebalance_trades(self, workflow_id, context=None):
+        """Execute rebalancing trades"""
+        results = context.get("workflow", {}).get("results", {})
+        trades = results.get("calculate_rebalance_trades", {}).get("trades", [])
+        
+        logger.info(f"Executing {len(trades)} rebalance trades...")
+        
+        executed_trades = []
+        for trade in trades:
+            logger.info(f"  {trade['action'].upper()} {trade['asset_id']}: {trade['amount']:.2f}%")
+            executed_trades.append({
+                **trade,
+                "tx_hash": f"0x{uuid.uuid4().hex[:16]}",
+                "status": "executed"
+            })
+            await asyncio.sleep(0.5)  # Simulate execution time
+        
+        return {"executed_trades": executed_trades, "count": len(executed_trades)}
+    
+    async def _verify_portfolio_allocation(self, target_allocation, context=None):
+        """Verify portfolio is properly allocated"""
+        logger.info("Verifying new portfolio allocation...")
+        # In real implementation, fetch current allocation and compare
+        return {
+            "verified": True,
+            "within_threshold": True,
+            "max_drift": 0.5  # 0.5% max drift
+        }
+    
+    async def _log_portfolio_rebalance(self, workflow_id, context=None):
+        """Log portfolio rebalance"""
+        logger.info(f"Logging portfolio rebalance {workflow_id}")
+        return {"logged": True}
+
+
 if __name__ == "__main__":
     asyncio.run(demo_workflows())

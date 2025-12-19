@@ -14,7 +14,8 @@ web3>=6.0.0
 eth-account>=0.10.0
 py-solc-x>=2.0.0
 
-# NLP & AI Processing
+# NLP & AI Processing - FREE GROQ INTEGRATION
+groq>=0.4.0
 spacy>=3.7.0
 # After install, run: python -m spacy download en_core_web_sm
 

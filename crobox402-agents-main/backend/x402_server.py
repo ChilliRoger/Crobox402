@@ -425,6 +425,238 @@ async def cleanup_expired_payments():
     }
 
 
+# ========== Conversational Interface & Monitoring ==========
+
+class ChatRequest(BaseModel):
+    message: str
+    context: Optional[Dict[str, Any]] = None
+
+
+class MonitorRequest(BaseModel):
+    asset_id: str
+    condition: str  # "price < 50", "price drops 10%", etc.
+    duration_hours: Optional[int] = 24
+
+
+class WorkflowRequest(BaseModel):
+    asset_id: str
+    workflow_type: Optional[str] = "purchase"  # "purchase", "limit_order", "stop_loss"
+    params: Optional[Dict[str, Any]] = None
+
+
+@app.post("/chat")
+async def chat_endpoint(request: ChatRequest):
+    """
+    Conversational interface - accepts natural language queries
+    Returns structured responses with assets, monitors, etc.
+    """
+    try:
+        # Import conversational agent
+        from agents.conversational_agent import handle_user_query
+        
+        # Process message
+        response = await handle_user_query(
+            message=request.message,
+            context=request.context
+        )
+        
+        return response
+        
+    except Exception as e:
+        logger.error(f"Chat error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/monitor/create")
+async def create_monitor(request: MonitorRequest):
+    """Create a price monitor/alert"""
+    try:
+        from backend.monitoring_service import create_price_alert, monitoring_service
+        
+        # Parse condition
+        condition_type = "below"  # default
+        value = 0.0
+        
+        if "<" in request.condition or "below" in request.condition.lower():
+            condition_type = "below"
+            # Extract number
+            import re
+            match = re.search(r'(\d+(?:\.\d+)?)', request.condition)
+            if match:
+                value = float(match.group(1))
+        elif ">" in request.condition or "above" in request.condition.lower():
+            condition_type = "above"
+            import re
+            match = re.search(r'(\d+(?:\.\d+)?)', request.condition)
+            if match:
+                value = float(match.group(1))
+        elif "%" in request.condition:
+            if "drop" in request.condition.lower():
+                condition_type = "drop"
+            elif "rise" in request.condition.lower():
+                condition_type = "rise"
+            import re
+            match = re.search(r'(\d+)%', request.condition)
+            if match:
+                value = float(match.group(1))
+        
+        # Create monitor
+        monitor = create_price_alert(
+            asset_id=request.asset_id,
+            condition_type=condition_type,
+            value=value,
+            duration_hours=request.duration_hours or 24
+        )
+        
+        return {
+            "status": "success",
+            "monitor": monitor.to_dict(),
+            "message": f"Monitor created: {monitor.name}"
+        }
+        
+    except Exception as e:
+        logger.error(f"Monitor creation error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/monitor/list")
+async def list_monitors():
+    """List all active monitors"""
+    try:
+        from backend.monitoring_service import monitoring_service
+        
+        active = monitoring_service.get_active_monitors()
+        
+        return {
+            "count": len(active),
+            "monitors": [m.to_dict() for m in active]
+        }
+        
+    except Exception as e:
+        logger.error(f"List monitors error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/monitor/{monitor_id}")
+async def cancel_monitor(monitor_id: str):
+    """Cancel a monitor"""
+    try:
+        from backend.monitoring_service import monitoring_service
+        
+        success = monitoring_service.cancel_monitor(monitor_id)
+        
+        if success:
+            return {"status": "success", "message": f"Monitor {monitor_id} cancelled"}
+        else:
+            raise HTTPException(status_code=404, detail="Monitor not found")
+            
+    except Exception as e:
+        logger.error(f"Cancel monitor error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/workflow/purchase")
+async def execute_purchase_workflow(request: WorkflowRequest):
+    """Execute a purchase workflow"""
+    try:
+        from agents.agentic_workflow_manager import AgenticWorkflowManager
+        
+        manager = AgenticWorkflowManager()
+        
+        # Create simple purchase workflow
+        # In real implementation, fetch asset details first
+        assets = [{
+            "asset_id": request.asset_id,
+            "asset_name": f"Asset {request.asset_id}",
+            "price": request.params.get("price", 100) if request.params else 100
+        }]
+        
+        workflow = await manager.create_batch_purchase_workflow(
+            assets=assets,
+            buyer_address=request.params.get("buyer_address", WALLET_ADDRESS) if request.params else WALLET_ADDRESS,
+            max_total_amount=request.params.get("max_amount", 10000) if request.params else 10000,
+            risk_threshold=0.7
+        )
+        
+        result = await manager.execute_workflow(workflow)
+        
+        return {
+            "status": "success" if result["status"] == "completed" else "failed",
+            "workflow_id": workflow.workflow_id,
+            "result": result,
+            "message": "Purchase workflow completed" if result["status"] == "completed" else "Purchase workflow failed"
+        }
+        
+    except Exception as e:
+        logger.error(f"Purchase workflow error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/workflow/limit-order")
+async def execute_limit_order_workflow(request: WorkflowRequest):
+    """Execute a limit order workflow"""
+    try:
+        from agents.agentic_workflow_manager import AgenticWorkflowManager
+        
+        if not request.params:
+            raise HTTPException(status_code=400, detail="Params required: target_price, quantity")
+        
+        manager = AgenticWorkflowManager()
+        
+        workflow = await manager.create_limit_order_workflow(
+            asset_id=request.asset_id,
+            target_price=request.params.get("target_price", 0),
+            quantity=request.params.get("quantity", 1),
+            order_type=request.params.get("order_type", "buy"),
+            expires_hours=request.params.get("expires_hours", 24)
+        )
+        
+        # Start workflow in background (in real implementation)
+        result = await manager.execute_workflow(workflow)
+        
+        return {
+            "status": "success",
+            "workflow_id": workflow.workflow_id,
+            "message": "Limit order created and monitoring started"
+        }
+        
+    except Exception as e:
+        logger.error(f"Limit order error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/workflow/stop-loss")
+async def execute_stop_loss_workflow(request: WorkflowRequest):
+    """Execute a stop-loss workflow"""
+    try:
+        from agents.agentic_workflow_manager import AgenticWorkflowManager
+        
+        if not request.params:
+            raise HTTPException(status_code=400, detail="Params required: stop_price, quantity")
+        
+        manager = AgenticWorkflowManager()
+        
+        workflow = await manager.create_stop_loss_workflow(
+            asset_id=request.asset_id,
+            stop_price=request.params.get("stop_price", 0),
+            quantity=request.params.get("quantity", 1),
+            trailing_percent=request.params.get("trailing_percent")
+        )
+        
+        # Start workflow in background
+        result = await manager.execute_workflow(workflow)
+        
+        return {
+            "status": "success",
+            "workflow_id": workflow.workflow_id,
+            "message": "Stop-loss order created and monitoring started"
+        }
+        
+    except Exception as e:
+        logger.error(f"Stop-loss error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # Custom exception handler for 402 responses
 @app.exception_handler(402)
 async def payment_required_handler(request: Request, exc: HTTPException):

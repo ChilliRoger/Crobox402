@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crobox402 - AI Trading Assistant</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .container {
+            width: 90%;
+            max-width: 900px;
+            height: 90vh;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 24px;
+            margin-bottom: 5px;
+        }
+
+        .header p {
+            font-size: 14px;
+            opacity: 0.9;
+        }
+
+        .status-bar {
+            background: #f7fafc;
+            padding: 10px 20px;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .status-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #48bb78;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .chat-area {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            background: #f7fafc;
+        }
+
+        .message {
+            margin-bottom: 15px;
+            display: flex;
+            gap: 10px;
+            animation: fadeIn 0.3s;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .message.user {
+            flex-direction: row-reverse;
+        }
+
+        .message-avatar {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            flex-shrink: 0;
+        }
+
+        .message.agent .message-avatar {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+
+        .message.user .message-avatar {
+            background: #4299e1;
+        }
+
+        .message-content {
+            max-width: 70%;
+            padding: 12px 16px;
+            border-radius: 12px;
+            line-height: 1.5;
+        }
+
+        .message.agent .message-content {
+            background: white;
+            color: #2d3748;
+            border: 1px solid #e2e8f0;
+        }
+
+        .message.user .message-content {
+            background: #4299e1;
+            color: white;
+        }
+
+        .message-time {
+            font-size: 11px;
+            opacity: 0.6;
+            margin-top: 5px;
+        }
+
+        .asset-card {
+            background: #edf2f7;
+            border-radius: 8px;
+            padding: 12px;
+            margin-top: 10px;
+            border-left: 3px solid #667eea;
+        }
+
+        .asset-card strong {
+            color: #667eea;
+        }
+
+        .action-buttons {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .action-btn {
+            padding: 6px 12px;
+            border-radius: 6px;
+            border: none;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 500;
+            transition: all 0.2s;
+        }
+
+        .action-btn.primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .action-btn.primary:hover {
+            background: #5568d3;
+        }
+
+        .action-btn.secondary {
+            background: white;
+            color: #667eea;
+            border: 1px solid #667eea;
+        }
+
+        .action-btn.secondary:hover {
+            background: #f7fafc;
+        }
+
+        .input-area {
+            padding: 20px;
+            background: white;
+            border-top: 1px solid #e2e8f0;
+        }
+
+        .quick-actions {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+
+        .quick-action {
+            padding: 6px 12px;
+            background: #edf2f7;
+            border-radius: 20px;
+            font-size: 12px;
+            cursor: pointer;
+            transition: all 0.2s;
+            border: 1px solid #e2e8f0;
+        }
+
+        .quick-action:hover {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
+        }
+
+        .input-container {
+            display: flex;
+            gap: 10px;
+        }
+
+        #userInput {
+            flex: 1;
+            padding: 12px 16px;
+            border: 2px solid #e2e8f0;
+            border-radius: 25px;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        #userInput:focus {
+            border-color: #667eea;
+        }
+
+        #sendBtn {
+            padding: 12px 24px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: 500;
+            transition: transform 0.2s;
+        }
+
+        #sendBtn:hover {
+            transform: scale(1.05);
+        }
+
+        #sendBtn:active {
+            transform: scale(0.95);
+        }
+
+        .typing-indicator {
+            display: none;
+            padding: 10px;
+            background: white;
+            border-radius: 12px;
+            width: fit-content;
+            border: 1px solid #e2e8f0;
+        }
+
+        .typing-indicator span {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #667eea;
+            margin: 0 2px;
+            animation: typing 1.4s infinite;
+        }
+
+        .typing-indicator span:nth-child(2) {
+            animation-delay: 0.2s;
+        }
+
+        .typing-indicator span:nth-child(3) {
+            animation-delay: 0.4s;
+        }
+
+        @keyframes typing {
+            0%, 60%, 100% { transform: translateY(0); }
+            30% { transform: translateY(-10px); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🤖 Crobox402</h1>
+            <p>AI-Powered Crypto Trading Assistant on Cronos</p>
+        </div>
+
+        <div class="status-bar">
+            <div class="status-item">
+                <div class="status-dot"></div>
+                <span id="statusText">Connected</span>
+            </div>
+            <div class="status-item">
+                <span>⚡ x402 Server</span>
+            </div>
+            <div class="status-item">
+                <span>🔷 Cronos EVM</span>
+            </div>
+        </div>
+
+        <div class="chat-area" id="chatArea">
+            <div class="message agent">
+                <div class="message-avatar">🤖</div>
+                <div class="message-content">
+                    <div>Hi! I'm your Crobox402 AI assistant. I can help you:</div>
+                    <div class="asset-card" style="margin-top: 10px;">
+                        💎 <strong>Find NFTs</strong> - "Show me cheap NFTs under $100"<br>
+                        🏠 <strong>Browse RWAs</strong> - "Find tokenized real estate"<br>
+                        📊 <strong>Check Prices</strong> - "What's the BAYC floor price?"<br>
+                        🎯 <strong>Set Alerts</strong> - "Alert me when CRO drops below $0.10"<br>
+                        💰 <strong>Auto-Trade</strong> - "Buy this if price drops 10%"
+                    </div>
+                    <div class="message-time">Just now</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="input-area">
+            <div class="quick-actions">
+                <div class="quick-action" onclick="useQuickAction('Show me available NFTs')">💎 Show NFTs</div>
+                <div class="quick-action" onclick="useQuickAction('Show me RWA assets')">🏠 Show RWAs</div>
+                <div class="quick-action" onclick="useQuickAction('What is the CRO price?')">📊 CRO Price</div>
+                <div class="quick-action" onclick="useQuickAction('Set price alert for BAYC')">🔔 Set Alert</div>
+            </div>
+            <div class="input-container">
+                <input 
+                    type="text" 
+                    id="userInput" 
+                    placeholder="Type your message... e.g., 'Find cheap NFTs under $100'"
+                    onkeypress="if(event.key === 'Enter') sendMessage()"
+                >
+                <button id="sendBtn" onclick="sendMessage()">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:8402';
+        const chatArea = document.getElementById('chatArea');
+        const userInput = document.getElementById('userInput');
+        const statusText = document.getElementById('statusText');
+
+        // Quick action handler
+        function useQuickAction(message) {
+            userInput.value = message;
+            sendMessage();
+        }
+
+        // Send message
+        async function sendMessage() {
+            const message = userInput.value.trim();
+            if (!message) return;
+
+            // Add user message
+            addMessage(message, 'user');
+            userInput.value = '';
+
+            // Show typing indicator
+            const typingId = showTyping();
+
+            try {
+                // Send to chatbot API
+                const response = await fetch(`${API_BASE}/chat`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message })
+                });
+
+                const data = await response.json();
+                
+                // Remove typing indicator
+                removeTyping(typingId);
+
+                // Add agent response
+                addAgentResponse(data);
+
+            } catch (error) {
+                removeTyping(typingId);
+                addMessage('Sorry, I encountered an error. Please make sure the x402 server is running.', 'agent');
+                console.error('Error:', error);
+            }
+        }
+
+        // Add message to chat
+        function addMessage(text, type) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${type}`;
+            
+            const avatar = document.createElement('div');
+            avatar.className = 'message-avatar';
+            avatar.textContent = type === 'user' ? '👤' : '🤖';
+
+            const content = document.createElement('div');
+            content.className = 'message-content';
+            
+            const textDiv = document.createElement('div');
+            textDiv.textContent = text;
+            
+            const time = document.createElement('div');
+            time.className = 'message-time';
+            time.textContent = new Date().toLocaleTimeString();
+
+            content.appendChild(textDiv);
+            content.appendChild(time);
+            messageDiv.appendChild(avatar);
+            messageDiv.appendChild(content);
+            
+            chatArea.appendChild(messageDiv);
+            chatArea.scrollTop = chatArea.scrollHeight;
+        }
+
+        // Add agent response with formatting
+        function addAgentResponse(data) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message agent';
+            
+            const avatar = document.createElement('div');
+            avatar.className = 'message-avatar';
+            avatar.textContent = '🤖';
+
+            const content = document.createElement('div');
+            content.className = 'message-content';
+            
+            // Main response text
+            const textDiv = document.createElement('div');
+            textDiv.textContent = data.response;
+            content.appendChild(textDiv);
+
+            // Add assets if present
+            if (data.assets && data.assets.length > 0) {
+                data.assets.forEach(asset => {
+                    const card = document.createElement('div');
+                    card.className = 'asset-card';
+                    card.innerHTML = `
+                        <strong>${asset.name}</strong><br>
+                        💰 Price: ${asset.price} ${asset.currency || 'USD'}<br>
+                        📦 Type: ${asset.type}<br>
+                        ${asset.description ? `📝 ${asset.description}` : ''}
+                    `;
+
+                    // Add action buttons
+                    const buttons = document.createElement('div');
+                    buttons.className = 'action-buttons';
+                    buttons.innerHTML = `
+                        <button class="action-btn primary" onclick="buyAsset('${asset.id}')">Buy Now</button>
+                        <button class="action-btn secondary" onclick="setAlert('${asset.id}')">Set Alert</button>
+                    `;
+                    card.appendChild(buttons);
+                    content.appendChild(card);
+                });
+            }
+
+            // Add monitors if present
+            if (data.monitor) {
+                const card = document.createElement('div');
+                card.className = 'asset-card';
+                card.style.borderLeft = '3px solid #48bb78';
+                card.innerHTML = `
+                    <strong>✅ Monitor Created</strong><br>
+                    🎯 Condition: ${data.monitor.condition}<br>
+                    🔔 Alert: ${data.monitor.alert_type}<br>
+                    📊 Status: Active
+                `;
+                content.appendChild(card);
+            }
+
+            const time = document.createElement('div');
+            time.className = 'message-time';
+            time.textContent = new Date().toLocaleTimeString();
+
+            content.appendChild(time);
+            messageDiv.appendChild(avatar);
+            messageDiv.appendChild(content);
+            
+            chatArea.appendChild(messageDiv);
+            chatArea.scrollTop = chatArea.scrollHeight;
+        }
+
+        // Show typing indicator
+        function showTyping() {
+            const typingDiv = document.createElement('div');
+            typingDiv.className = 'message agent';
+            typingDiv.id = 'typing-' + Date.now();
+            
+            const avatar = document.createElement('div');
+            avatar.className = 'message-avatar';
+            avatar.textContent = '🤖';
+
+            const indicator = document.createElement('div');
+            indicator.className = 'typing-indicator';
+            indicator.style.display = 'block';
+            indicator.innerHTML = '<span></span><span></span><span></span>';
+
+            typingDiv.appendChild(avatar);
+            typingDiv.appendChild(indicator);
+            chatArea.appendChild(typingDiv);
+            chatArea.scrollTop = chatArea.scrollHeight;
+
+            return typingDiv.id;
+        }
+
+        // Remove typing indicator
+        function removeTyping(id) {
+            const typing = document.getElementById(id);
+            if (typing) typing.remove();
+        }
+
+        // Buy asset
+        async function buyAsset(assetId) {
+            addMessage(`Initiating purchase for asset ${assetId}...`, 'user');
+            const typingId = showTyping();
+
+            try {
+                const response = await fetch(`${API_BASE}/workflow/purchase`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ asset_id: assetId })
+                });
+
+                const data = await response.json();
+                removeTyping(typingId);
+                
+                addMessage(data.message || 'Purchase workflow initiated!', 'agent');
+            } catch (error) {
+                removeTyping(typingId);
+                addMessage('Purchase failed. Please try again.', 'agent');
+            }
+        }
+
+        // Set alert
+        async function setAlert(assetId) {
+            const condition = prompt('Enter alert condition (e.g., "price < 50" or "price drops 10%"):');
+            if (!condition) return;
+
+            addMessage(`Setting alert for asset ${assetId}: ${condition}`, 'user');
+            const typingId = showTyping();
+
+            try {
+                const response = await fetch(`${API_BASE}/monitor/create`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        asset_id: assetId,
+                        condition: condition
+                    })
+                });
+
+                const data = await response.json();
+                removeTyping(typingId);
+                
+                addAgentResponse({
+                    response: 'Alert created successfully!',
+                    monitor: data.monitor
+                });
+            } catch (error) {
+                removeTyping(typingId);
+                addMessage('Failed to create alert. Please try again.', 'agent');
+            }
+        }
+
+        // Check server status
+        async function checkStatus() {
+            try {
+                const response = await fetch(`${API_BASE}/health`);
+                if (response.ok) {
+                    statusText.textContent = 'Connected';
+                } else {
+                    statusText.textContent = 'Server Error';
+                }
+            } catch (error) {
+                statusText.textContent = 'Disconnected';
+            }
+        }
+
+        // Check status every 10 seconds
+        setInterval(checkStatus, 10000);
+        checkStatus();
+    </script>
+</body>
+</html>
