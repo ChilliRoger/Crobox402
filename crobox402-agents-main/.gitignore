@@ -11,6 +11,10 @@ broadcast/
 out/
 lib/
 lcov.info
+contracts/cache/
+contracts/artifacts/
+contracts/node_modules/
+contracts/package-lock.json
 
 # Agent runtime data
 agent_wallet.key
@@ -92,6 +96,10 @@ coverage/
 .nyc_output/
 *.lcov
 .cache
+test_results/
+verification_*.md
+VERIFICATION_*.md
+*_verification_*.md
 
 # Production builds
 /frontend/build
@@ -102,6 +110,9 @@ coverage/
 *.temp
 .tmp/
 .temp/
+temp_*
+verify_*
+test_output.txt
 
 # Database
 *.db
@@ -163,10 +174,14 @@ mailbox_key.json
 private_key.txt
 secret.txt
 credentials.json
-service-account.json
-
-.DS_Store
-# Markdown files (exclude all except README.md)
+service-account.json and core docs)
+*.md
+!README.md
+!readme.md
+!docs/STEP*.md
+!docs/*_integration.md
+!docs/*_protocol.md
+!STEP*_SUMMARYown files (exclude all except README.md)
 *.md
 !README.md
 !readme.md

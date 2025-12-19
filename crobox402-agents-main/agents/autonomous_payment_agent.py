@@ -2,11 +2,17 @@
 Autonomous Payment Agent for Cronos x402
 Handles payment intent creation, verification, and settlement autonomously
 
+NEW in Step 6: Integrated with Crypto.com MCP for dynamic decision-making
+- Uses real-time price data from Crypto.com MCP
+- Autonomous buy decisions based on price thresholds
+- Market condition monitoring
+
 Features:
 - Self-triggering recurring payments
 - x402 payment protocol integration
 - Cronos smart contract interaction
 - NLP-driven payment queries
+- DYNAMIC BUY CONDITIONS (price < threshold)
 """
 
 import os
@@ -27,6 +33,7 @@ from agents.cronos_agent_sdk import (
     AutoPaymentTrigger
 )
 from agents.payment_intent_agent import PaymentIntentAgent
+from agents.data_layer import DataVirtualizationLayer  # NEW: MCP integration
 from backend.cronos_verifier import get_verifier
 from loguru import logger
 
@@ -57,6 +64,10 @@ class AutonomousPaymentAgent:
         
         # Initialize Cronos verifier for on-chain checks
         self.verifier = get_verifier()
+        
+        # NEW: Initialize Data Virtualization Layer for MCP integration
+        self.data_layer = DataVirtualizationLayer()
+        logger.info("✅ Integrated with Crypto.com MCP via Data Layer")
         
         # Initialize wallet (if private key available)
         private_key = os.getenv("CRONOS_PRIVATE_KEY")
@@ -156,27 +167,68 @@ class AutonomousPaymentAgent:
             Autonomous market checking and potential auto-purchase
             Self-triggers every 2 minutes
             
-            This demonstrates autonomous agent behavior:
-            - Check market conditions
-            - Make decisions without user input
-            - Trigger payments automatically
+            NEW in Step 6: Uses Crypto.com MCP for DYNAMIC DECISION-MAKING
+            - Check real-time CRO price from Crypto.com MCP
+            - Auto-purchase if price < threshold
+            - Market condition monitoring
             """
-            ctx.log_info("🤖 Running autonomous market check...")
+            ctx.log_info("🤖 Running autonomous market check with MCP data...")
             
-            # Example: Check if we should auto-purchase based on conditions
-            # This is where you'd add your custom logic:
-            # - Price thresholds
-            # - Market conditions
-            # - Scheduled purchases
-            # - Recurring subscriptions
-            
+            # Get auto-purchase settings from environment
             auto_purchase_enabled = os.getenv("AUTO_PURCHASE_ENABLED", "false").lower() == "true"
+            price_threshold = float(os.getenv("AUTO_BUY_THRESHOLD_USD", "10.0"))
             
-            if auto_purchase_enabled:
-                ctx.log_info("💡 Auto-purchase conditions met - creating payment intent...")
+            try:
+                # NEW: Check current CRO price from Crypto.com MCP
+                decision = await self.data_layer.check_buy_condition(
+                    symbol="CRO_USD",
+                    max_price=price_threshold
+                )
                 
-                # Example: Create a payment intent for a data subscription
-                try:
+                ctx.log_info(f"💰 CRO Price: ${decision['current_price']:.6f}")
+                ctx.log_info(f"🎯 Threshold: ${decision['max_price']:.2f}")
+                ctx.log_info(f"📈 24h Change: {decision.get('change_24h_percent', 0):+.2f}%")
+                ctx.log_info(f"📊 Trend: {decision.get('trend_24h', 'neutral')}")
+                
+                if decision['should_buy']:
+                    ctx.log_info(f"✅ BUY CONDITION MET: {decision['reason']}")
+                    
+                    if auto_purchase_enabled:
+                        ctx.log_info("💡 Auto-purchase enabled - creating payment intent...")
+                        
+                        # Create payment intent for auto-purchase
+                        intent = self.payment_intent_agent.create_intent(
+                            asset_id=f"auto_cro_purchase_{decision['current_price']}",
+                            asset_name=f"CRO Token @ ${decision['current_price']:.6f}",
+                            amount=decision['current_price'],
+                            currency="USD",
+                            chain="cronos",
+                            payment_method="cronos_native"
+                        )
+                        
+                        payment_id = intent["payment_id"]
+                        self.pending_payments[payment_id] = {
+                            "intent": intent,
+                            "created_at": intent["created_at"],
+                            "type": "auto_market_purchase",
+                            "mcp_decision": decision
+                        }
+                        
+                        ctx.log_info(f"✅ Payment intent created: {payment_id[:16]}...")
+                        ctx.log_info(f"💵 Amount: ${decision['current_price']:.6f}")
+                    else:
+                        ctx.log_info("ℹ️  Auto-purchase disabled (set AUTO_PURCHASE_ENABLED=true to enable)")
+                else:
+                    ctx.log_info(f"⏸️  BUY CONDITION NOT MET: {decision['reason']}")
+                
+            except Exception as e:
+                ctx.log_error(f"Error in autonomous market check: {e}")
+                
+                # Fallback to basic check without MCP
+                if auto_purchase_enabled:
+                    ctx.log_info("💡 Using fallback auto-purchase logic...")
+                    
+                    # Example: Create a payment intent for a data subscription
                     intent = self.payment_intent_agent.create_intent(
                         asset_id="auto_data_subscription",
                         asset_name="Market Data Feed (Auto-Renewal)",
