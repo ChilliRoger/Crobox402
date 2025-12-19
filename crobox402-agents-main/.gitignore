@@ -1,0 +1,188 @@
+# Hardhat / Foundry (Smart Contracts)
+cache/
+artifacts/
+typechain/
+typechain-types/
+deployments/
+coverage.json
+gasReporterOutput.json
+.openzeppelin/
+broadcast/
+out/
+lib/
+lcov.info
+contracts/cache/
+contracts/artifacts/
+contracts/node_modules/
+contracts/package-lock.json
+
+# Agent runtime data
+agent_wallet.key
+*_data.json
+agent_messages.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+venv312/
+ENV/
+env.bak/
+venv.bak/
+.venv
+*.egg-info/
+dist/
+build/
+*.egg
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+
+# Node/TypeScript/React
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+.npm
+.yarn-integrity
+*.tsbuildinfo
+.next/
+out/
+dist/
+build/
+
+# Environment variables
+.env
+.env.example
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Logs (all log files and directories)
+logs/
+*.log
+*.log.*
+pip-log.txt
+pip-delete-this-directory.txt
+**/*.log
+**/logs/
+
+# Testing
+coverage/
+.nyc_output/
+*.lcov
+.cache
+test_results/
+verification_*.md
+VERIFICATION_*.md
+*_verification_*.md
+
+# Production builds
+/frontend/build
+/frontend/dist
+
+# Temporary files
+*.tmp
+*.temp
+.tmp/
+.temp/
+temp_*
+verify_*
+test_output.txt
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+.apdisk
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+*.stackdump
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+*.lnk
+
+# uAgents specific
+.agent_storage/
+agent_storage/
+*.agent
+
+# Fetch.ai / Agentverse
+.agentverse/
+agentverse_config.json
+mailbox_key.json
+
+# Secrets and keys
+*.pem
+*.key
+*.crt
+*.cer
+private_key.txt
+secret.txt
+credentials.json
+service-account.json and core docs)
+*.md
+!README.md
+!readme.md
+!docs/STEP*.md
+!docs/*_integration.md
+!docs/*_protocol.md
+!STEP*_SUMMARYown files (exclude all except README.md)
+*.md
+!README.md
+!readme.md
