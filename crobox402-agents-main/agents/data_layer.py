@@ -139,8 +139,12 @@ class DataVirtualizationLayer:
         
         self._cache_misses += 1
         
+        # Convert symbol to Crypto.com format (e.g., CRO -> CRO_USDT)
+        # Crypto.com uses USDT as quote currency for most pairs
+        trading_pair = f"{symbol}_USDT"
+        
         # Fetch from Crypto.com MCP
-        price_data = await self.crypto_com_client.get_price(symbol)
+        price_data = await self.crypto_com_client.get_price(trading_pair)
         
         if not price_data:
             logger.error(f"Failed to fetch price for {symbol}")

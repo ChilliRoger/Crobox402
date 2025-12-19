@@ -12,6 +12,7 @@ python-dotenv>=1.0.0
 # Web3 & Blockchain (Cronos EVM)
 web3>=6.0.0
 eth-account>=0.10.0
+py-solc-x>=2.0.0
 
 # NLP & AI Processing
 spacy>=3.7.0
@@ -30,6 +31,9 @@ python-dateutil>=2.8.2
 
 # Logging
 loguru>=0.7.0
+
+# x402 Payment Protocol (Official SDK)
+x402>=1.0.0
 
 # Image Processing (NFT/RWA metadata)
 Pillow>=10.0.0

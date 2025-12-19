@@ -17,7 +17,7 @@ module.exports = {
     cronosTestnet: {
       url: process.env.CRONOS_RPC_URL || "https://evm-t3.cronos.org",
       chainId: 338,
-      accounts: process.env.PRIVATE_KEY ? [process.env.PRIVATE_KEY] : [],
+      accounts: process.env.CRONOS_PRIVATE_KEY ? [process.env.CRONOS_PRIVATE_KEY] : [],
       gasPrice: 5000000000000, // 5000 gwei
       gas: 10000000
     },
@@ -35,7 +35,7 @@ module.exports = {
     }
   },
   paths: {
-    sources: "./",
+    sources: "./contracts",
     tests: "./test",
     cache: "./cache",
     artifacts: "./artifacts"

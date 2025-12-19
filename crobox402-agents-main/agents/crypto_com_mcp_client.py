@@ -79,6 +79,56 @@ class CryptoComMCPClient:
         self._cache_ttl = 10  # Cache data for 10 seconds
         
         logger.info("✅ Crypto.com MCP Client initialized")
+    
+    async def get_ticker(self, symbol: str) -> Optional[dict]:
+        """
+        Get raw ticker data from Crypto.com API
+        
+        Args:
+            symbol: Trading pair (e.g., "CRO_USD", "BTC_USD")
+        
+        Returns:
+            Raw ticker data dictionary or None
+        """
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    f"{self.public_url}/public/get-ticker",
+                    params={"instrument_name": symbol}
+                )
+                
+                if response.status_code != 200:
+                    logger.error(f"API request failed: {response.status_code}")
+                    return None
+                
+                data = response.json()
+                
+                if data.get("code") != 0:
+                    logger.error(f"API error: {data.get('message')}")
+                    return None
+                
+                result = data.get("result", {}).get("data", [])
+                if not result:
+                    logger.error(f"No data for {symbol}")
+                    return None
+                
+                ticker = result[0]
+                
+                # Add calculated change
+                last_price = float(ticker.get("a", 0))
+                low_24h = float(ticker.get("l", 0))
+                high_24h = float(ticker.get("h", 0))
+                
+                change = last_price - low_24h if low_24h > 0 else 0
+                change_percent = (change / low_24h * 100) if low_24h > 0 else 0
+                
+                ticker["change"] = f"{change_percent:+.2f}%"
+                
+                return ticker
+                
+        except Exception as e:
+            logger.error(f"Error fetching ticker: {e}")
+            return None
         
     async def get_price(self, symbol: str) -> Optional[CryptoPrice]:
         """
