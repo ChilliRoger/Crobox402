@@ -60,17 +60,32 @@ cd crobox402-agents-main
 python3 -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 
-# Install core dependencies
-pip install -r requirements.txt
+# Install core dependencies (required)
+pip install loguru
 
-# Install Crypto.com AI Agent SDK
-pip install git+https://github.com/crypto-com/cdc-ai-agent-client-py.git
+# Optional: Install spaCy for enhanced NLP
+pip install spacy
+python -m spacy download en_core_web_sm
 
-# Install x402 SDK
-pip install git+https://github.com/samthedataman/x402-sdk.git
+# Install Crypto.com AI Agent SDK (Step 5)
+# pip install git+https://github.com/crypto-com/cdc-ai-agent-client-py.git
+
+# Install x402 SDK (Step 3)
+# pip install git+https://github.com/samthedataman/x402-sdk.git
 ```
 
-#### 3. Set Up Smart Contracts
+#### 3. Test the Multi-Agent System
+```bash
+# Run the demo workflow
+python examples/basic_flow.py
+```
+This will demonstrate:
+- Natural language query parsing
+- Mock market data fetching
+- x402 payment intent generation
+- Batch transaction support
+
+#### 4. Set Up Smart Contracts (Step 4)
 ```bash
 cd contracts
 npm install
@@ -82,13 +97,13 @@ npx hardhat compile
 npx hardhat run scripts/deploy.js --network cronos-testnet
 ```
 
-#### 4. Configure Environment Variables
+#### 5. Configure Environment Variables (Step 4+)
 ```bash
 cp .env.example .env
 # Edit .env with your API keys and contract addresses
 ```
 
-#### 5. Run the Agent System
+#### 6. Run the Full Agent System (Step 6+)
 ```bash
 python agents/crobox402_agent.py
 ```
@@ -211,6 +226,78 @@ Areas for contribution:
 - UI/UX improvements for chat interface
 - Multi-language support
 - Advanced analytics dashboards
+
+---
+
+## 📦 Step 2 Implementation Summary
+
+### Changes Made in This Step
+
+#### Multi-Agent System Implementation
+Created a modular multi-agent architecture in the `/agents` directory:
+
+1. **Query Parser Agent** (`query_parser_agent.py`)
+   - Natural language processing for user market queries
+   - Intent detection: buy, search, info, price
+   - Asset type classification: NFT, RWA, tokens
+   - Filter extraction: price ranges, chains, collections, quantities
+   - Optional spaCy integration with regex fallback
+
+2. **Market Data Agent** (`market_data_agent.py`)
+   - Mock market data fetching (simulating Crypto.com MCP)
+   - Asset search with multi-criteria filtering
+   - Sorting by price, popularity, trending status
+   - Returns structured `MarketAsset` objects
+
+3. **Payment Intent Agent** (`payment_intent_agent.py`)
+   - x402 payment intent generation
+   - Support for single and batch purchases
+   - Unique payment IDs with expiration times
+   - x402 protocol payload preparation
+   - Network configuration for Cronos testnet
+
+#### Demo Workflow
+Created `/examples/basic_flow.py` demonstrating:
+- Complete "buy on the go" pipeline: query → parse → data → payment
+- Three scenarios:
+  1. RWA purchase: "Buy cheap tokenized real estate under $100"
+  2. NFT search: "Show me trending NFTs on Cronos"
+  3. Batch purchase: Gas-optimized multi-item transactions
+- Interactive console output with structured logging
+
+#### Test Results
+```
+✅ Natural language query parsing working
+✅ Market data fetching (mock) working
+✅ Payment intent generation working
+✅ x402 payload preparation working
+✅ Batch transaction support working
+```
+
+Example output:
+```
+User Query: 'Buy cheap tokenized real estate under $100'
+Intent: BUY | Asset Type: RWA
+Found 10 matching assets
+Top Result: Tokenized Real Estate NYC #1276 - $62.38 USD
+Payment Intent: 4c41ba65a5a6c7f3
+x402 Payload: Ready for Cronos execution
+```
+
+#### Dependencies Added
+- `loguru`: Structured logging for all agents
+- `spaCy` (optional): Enhanced NLP for entity extraction
+
+#### Next Steps (Step 3)
+- Integrate real x402 protocol HTTP 402 flows
+- Connect to live Cronos testnet for payment verification
+- Implement smart contract escrow for asset settlements
+- Add transaction status monitoring
+
+#### Hackathon Alignment
+- **Track 1 (Main x402 Applications)**: Demonstrates novel payment flows with AI-driven market discovery
+- **Track 2 (Agentic Finance)**: Multi-step conditional logic for autonomous purchases
+- **Track 3 (Ecosystem Integrations)**: Foundation for Crypto.com MCP/SDK integration
 
 ---
 
