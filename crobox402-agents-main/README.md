@@ -70,11 +70,12 @@ python -m spacy download en_core_web_sm
 # Install x402 dependencies (Step 3)
 pip install fastapi uvicorn httpx pydantic
 
-# Optional: Install web3.py for on-chain verification (Step 4)
-# pip install web3
+# Install web3.py for on-chain verification (Step 4)
+pip install web3
 
-# Install Crypto.com AI Agent SDK (Step 5)
-# pip install git+https://github.com/crypto-com/cdc-ai-agent-client-py.git
+# Step 5: Autonomous Agent System (Cronos SDK)
+# No external SDK needed - using built-in cronos_agent_sdk.py
+# Agents are self-contained Python modules with async execution
 ```
 
 #### 3. Test the Multi-Agent System (Step 2)
@@ -111,18 +112,34 @@ npm install
 npx hardhat compile
 
 # Deploy to Cronos testnet
-npx hardhat run scripts/deploy.js --network cronos-testnet
+npx hardhat run scripts/deploy.js --network cronosTestnet
 ```
 
-#### 6. Configure Environment Variables (Step 4+)
+#### 6. Test Autonomous Agents (Step 5)
+```bash
+# Run the Step 5 demonstration
+python examples/step5_agent_demo.py
+```
+This will demonstrate:
+- Autonomous agent execution loops
+- Self-triggering payment checks
+- NLP-powered blockchain queries
+- Real-time Cronos testnet interaction
+- Inter-agent communication
+
+**Individual Agent Testing:**
+```bash
+# Test autonomous payment agent
+python agents/autonomous_payment_agent.py
+
+# Test blockchain NLP agent
+python agents/blockchain_nlp_agent.py
+```
+
+#### 7. Configure Environment Variables
 ```bash
 cp .env.example .env
 # Edit .env with your API keys and contract addresses
-```
-
-#### 7. Run the Full Agent System (Step 6+)
-```bash
-python agents/crobox402_agent.py
 ```
 
 ### Getting Test Tokens
