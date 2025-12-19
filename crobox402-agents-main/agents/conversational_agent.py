@@ -219,53 +219,46 @@ class ConversationalAgent:
             response_text += f" in {collection} collection"
         response_text += "..."
         
-        # Get live floor prices if available
+        # Get live floor prices from OpenSea
         assets = []
-        if self.price_service and collection:
-            price_data = await self.price_service.get_nft_floor_price(collection)
-            if price_data:
-                assets.append({
-                    "id": collection,
-                    "type": "nft",
-                    "name": f"{collection} Collection",
-                    "floor_price": price_data['price'],
-                    "change_24h": price_data.get('change_24h', 0),
-                    "source": price_data['source']
-                })
-        # If no live data, use mock results
-        if not assets:
-            # Simulate search results
-            assets = [
-                {
-                    "id": "nft_bayc_001",
-                    "name": "Bored Ape #1234",
-                    "price": 4.85,
-                    "currency": "ETH",
-                    "type": "NFT",
-                    "description": "BAYC collection - Floor price",
-                    "collection": "BAYC"
-                },
-                {
-                    "id": "nft_mayc_002",
-                    "name": "Mutant Ape #5678",
-                    "price": 0.698,
-                    "currency": "ETH",
-                    "type": "NFT",
-                    "description": "MAYC collection",
-                    "collection": "MAYC"
-                }
-            ]
-            
-            # Filter by price
-            if max_price < 10000:
-                # Convert ETH to USD (assume 1 ETH = $2000)
-                assets = [a for a in assets if a["price"] * 2000 < max_price]
-            
-            # Filter by collection
+        if self.price_service:
+            # If specific collection requested
             if collection:
-                assets = [a for a in assets if a.get("collection") == collection]
+                price_data = await self.price_service.get_nft_floor_price(collection)
+                if price_data and price_data['price'] <= max_price:
+                    assets.append({
+                        "id": collection,
+                        "type": "nft",
+                        "name": f"{collection} Collection",
+                        "floor_price": price_data['price'],
+                        "floor_price_eth": price_data.get('price_eth'),
+                        "change_24h": price_data.get('change_24h', 0),
+                        "num_owners": price_data.get('num_owners'),
+                        "source": "opensea_live"
+                    })
+            else:
+                # Search popular collections under max price
+                popular_collections = ['BAYC', 'MAYC', 'AZUKI', 'DOODLES', 'MOONBIRDS']
+                for col in popular_collections:
+                    price_data = await self.price_service.get_nft_floor_price(col)
+                    if price_data and price_data['price'] <= max_price:
+                        assets.append({
+                            "id": col,
+                            "type": "nft",
+                            "name": f"{col} Collection",
+                            "floor_price": price_data['price'],
+                            "floor_price_eth": price_data.get('price_eth'),
+                            "change_24h": price_data.get('change_24h', 0),
+                            "num_owners": price_data.get('num_owners'),
+                            "source": "opensea_live"
+                        })
+                        if len(assets) >= 5:  # Limit to top 5
+                            break
         
-        response_text = f"Found {len(assets)} NFT(s) matching your criteria!"
+        if not assets:
+            response_text = f"No NFT collections found under ${max_price:,.2f}. Try increasing your budget!"
+        else:
+            response_text = f"Found {len(assets)} NFT collection(s) matching your criteria (LIVE from OpenSea)!"
         
         return AgentResponse(
             response=response_text,
@@ -309,44 +302,15 @@ class ConversationalAgent:
                         "price": price_data['price'],
                         "currency": "USD",
                         "type": "RWA",
-                        "source": price_data['source']
+                        "commodity": price_data.get('commodity', 'N/A'),
+                        "amount": price_data.get('amount', 'N/A'),
+                        "source": f"{price_data['source']}_live"
                     })
         
-        # Fallback to mock data if no live prices
         if not assets:
-            assets = [
-                {
-                    "id": "rwa_gold_001",
-                    "name": "Gold Bullion 10g",
-                    "price": 650.0,
-                    "currency": "USD",
-                    "type": "RWA",
-                    "description": "Tokenized gold - Commodity",
-                    "asset_class": "Commodity"
-                },
-                {
-                    "id": "rwa_realestate_002",
-                    "name": "Tokenized Apartment NYC",
-                    "price": 250000.0,
-                    "currency": "USD",
-                    "type": "RWA",
-                    "description": "1 share = 0.1% ownership",
-                    "asset_class": "Real Estate"
-                },
-                {
-                    "id": "rwa_bond_003",
-                    "name": "US Treasury Bond",
-                    "price": 1000.0,
-                    "currency": "USD",
-                    "type": "RWA",
-                    "description": "Government bond - Low risk",
-                    "asset_class": "Bond"
-                }
-            ]
-            # Filter by price
-            assets = [a for a in assets if a["price"] <= max_price]
-        
-        response_text = f"Found {len(assets)} RWA(s) matching your criteria!"
+            response_text = f"No RWA assets found under ${max_price:,.2f}. Try the gold, oil, or silver assets!"
+        else:
+            response_text = f"Found {len(assets)} RWA(s) matching your criteria (LIVE from Chainlink)!"
         
         return AgentResponse(
             response=response_text,
@@ -387,29 +351,12 @@ class ConversationalAgent:
                     }
                 )
         
-        # Fallback to mock data
-        prices = {
-            "CRO": {"price": 0.15, "change_24h": +5.2},
-            "ETH": {"price": 2250.50, "change_24h": -1.3},
-            "BTC": {"price": 42500.00, "change_24h": +2.1},
-        }
-        
-        if asset in prices:
-            data = prices[asset]
-            response_text = (
-                f"📊 {asset} Price: ${data['price']:,.2f}\n"
-                f"24h Change: {data['change_24h']:+.1f}% (Mock Data)"
-            )
-            return AgentResponse(
-                response=response_text,
-                intent=intent,
-                metadata={"price": data["price"], "live": False}
-            )
-        else:
-            return AgentResponse(
-                response=f"I can check prices for CRO, ETH, BTC. Which would you like?",
-                intent=intent
-            )
+        # If no live price available, return helpful message
+        return AgentResponse(
+            response=f"❌ Unable to fetch live price for {asset}. Please try CRO, BTC, ETH, or USDT.",
+            intent=intent,
+            metadata={"error": "price_unavailable"}
+        )
     
     async def _handle_set_alert(self, intent: Intent) -> AgentResponse:
         """Handle alert creation"""

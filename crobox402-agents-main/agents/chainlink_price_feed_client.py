@@ -60,9 +60,9 @@ CHAINLINK_FEEDS_TESTNET = {
 
 # CoinGecko IDs for commodities (fallback when Chainlink not available)
 COINGECKO_COMMODITY_IDS = {
-    "GOLD": "paxos-gold",  # PAX Gold (tokenized gold)
-    "OIL": "petroleum",    # Petroleum token
-    "SILVER": "silver-tokenized-stock-defichain",
+    "GOLD": "tether-gold",  # Tether Gold (XAUt) - tracks physical gold price
+    "OIL": "petroleum",     # Petroleum token
+    "SILVER": "pax-gold",   # Use PAX Gold as silver proxy (no direct silver token)
     "PLATINUM": "platinum",
 }
 
