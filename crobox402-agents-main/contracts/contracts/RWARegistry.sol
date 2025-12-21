@@ -5,7 +5,7 @@ pragma solidity ^0.8.20;
  * @title RWARegistry
  * @dev Real-World Asset Registry for tokenized assets on Cronos
  * Supports: Real Estate, Commodities (Gold, Oil, etc.), Bonds, and other RWAs
- * Simplified version without external dependencies
+ * ERC-721 compatible for NFT transfers
  */
 contract RWARegistry {
     
@@ -18,6 +18,7 @@ contract RWARegistry {
         OIL,
         BOND,
         COMMODITY,
+        NFT_COLLECTION,
         OTHER
     }
     
@@ -41,10 +42,17 @@ contract RWARegistry {
     mapping(uint256 => address) public rwaOwners;
     mapping(AssetType => uint256[]) public assetsByType;
     
+    // ERC-721 compatibility for NFT transfers
+    mapping(uint256 => address) private _tokenApprovals;
+    mapping(address => mapping(address => bool)) private _operatorApprovals;
+    
     // Events
     event RWARegistered(uint256 indexed tokenId, AssetType assetType, string name, uint256 valuation);
     event RWAUpdated(uint256 indexed tokenId, uint256 newValuation);
     event RWADeactivated(uint256 indexed tokenId);
+    event Transfer(address indexed from, address indexed to, uint256 indexed tokenId);
+    event Approval(address indexed owner, address indexed approved, uint256 indexed tokenId);
+    event ApprovalForAll(address indexed owner, address indexed operator, bool approved);
     
     modifier onlyOwner() {
         require(msg.sender == owner, "Not owner");
@@ -168,6 +176,141 @@ contract RWARegistry {
      */
     function ownerOf(uint256 tokenId) external view returns (address) {
         return rwaOwners[tokenId];
+    }
+
+    // ============================================================================
+    // ERC-721 COMPATIBILITY (Step 3 - NFT Transfer Support)
+    // ============================================================================
+
+    /**
+     * @dev Mint a new mock NFT for testnet (e.g., Lazy Ape, BAYC-like)
+     * @param to Recipient address
+     * @param assetType Type of asset
+     * @param name NFT name
+     * @param valuation Price in USD
+     */
+    function mintMockNFT(
+        address to,
+        AssetType assetType,
+        string memory name,
+        uint256 valuation
+    ) external onlyOwner returns (uint256) {
+        uint256 tokenId = _nextTokenId++;
+        
+        rwas[tokenId] = RWAMetadata({
+            assetType: assetType,
+            name: name,
+            location: "Testnet Mock",
+            valuation: valuation,
+            tokenizedAmount: 1,
+            documentHash: "QmMockIPFSHash",
+            priceOracle: address(0),
+            isActive: true,
+            createdAt: block.timestamp,
+            updatedAt: block.timestamp
+        });
+        
+        assetsByType[assetType].push(tokenId);
+        rwaOwners[tokenId] = to;
+        
+        emit Transfer(address(0), to, tokenId);
+        emit RWARegistered(tokenId, assetType, name, valuation);
+        
+        return tokenId;
+    }
+
+    /**
+     * @dev Transfer RWA token (ERC-721 compatible)
+     */
+    function safeTransferFrom(
+        address from,
+        address to,
+        uint256 tokenId
+    ) external {
+        require(_isApprovedOrOwner(msg.sender, tokenId), "Not authorized");
+        require(rwaOwners[tokenId] == from, "From address not owner");
+        require(to != address(0), "Invalid recipient");
+        require(rwas[tokenId].isActive, "Token not active");
+
+        // Clear approval
+        _tokenApprovals[tokenId] = address(0);
+        emit Approval(from, address(0), tokenId);
+
+        // Transfer ownership
+        rwaOwners[tokenId] = to;
+        
+        emit Transfer(from, to, tokenId);
+    }
+
+    /**
+     * @dev Approve address to transfer token
+     */
+    function approve(address to, uint256 tokenId) external {
+        address tokenOwner = rwaOwners[tokenId];
+        require(msg.sender == tokenOwner || _operatorApprovals[tokenOwner][msg.sender], "Not authorized");
+        
+        _tokenApprovals[tokenId] = to;
+        emit Approval(tokenOwner, to, tokenId);
+    }
+
+    /**
+     * @dev Get approved address for token
+     */
+    function getApproved(uint256 tokenId) external view returns (address) {
+        require(rwaOwners[tokenId] != address(0), "Token does not exist");
+        return _tokenApprovals[tokenId];
+    }
+
+    /**
+     * @dev Set approval for all tokens
+     */
+    function setApprovalForAll(address operator, bool approved) external {
+        require(operator != msg.sender, "Cannot approve self");
+        _operatorApprovals[msg.sender][operator] = approved;
+        emit ApprovalForAll(msg.sender, operator, approved);
+    }
+
+    /**
+     * @dev Check if operator is approved for all
+     */
+    function isApprovedForAll(address owner, address operator) external view returns (bool) {
+        return _operatorApprovals[owner][operator];
+    }
+
+    /**
+     * @dev Check if address is owner or approved
+     */
+    function _isApprovedOrOwner(address spender, uint256 tokenId) 
+        internal 
+        view 
+        returns (bool) 
+    {
+        address owner = rwaOwners[tokenId];
+        return (
+            spender == owner ||
+            _tokenApprovals[tokenId] == spender ||
+            _operatorApprovals[owner][spender]
+        );
+    }
+
+    /**
+     * @dev Batch mint mock NFTs for testing (e.g., Lazy Ape collection)
+     */
+    function batchMintMockNFTs(
+        address to,
+        AssetType assetType,
+        string[] memory names,
+        uint256[] memory valuations
+    ) external onlyOwner returns (uint256[] memory) {
+        require(names.length == valuations.length, "Length mismatch");
+        
+        uint256[] memory tokenIds = new uint256[](names.length);
+        
+        for (uint256 i = 0; i < names.length; i++) {
+            tokenIds[i] = this.mintMockNFT(to, assetType, names[i], valuations[i]);
+        }
+        
+        return tokenIds;
     }
 }
 

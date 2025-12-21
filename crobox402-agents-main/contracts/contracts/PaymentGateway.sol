@@ -756,6 +756,292 @@ contract PaymentGateway is AccessControl, ReentrancyGuard {
         }
     }
 
+    // ============================================================================
+    // X402 PURCHASE INTENTS (Step 3 - NFT/RWA Purchases with Micro-Fee)
+    // ============================================================================
+
+    // EIP-712 Domain separator
+    bytes32 public DOMAIN_SEPARATOR;
+    bytes32 public constant PURCHASE_INTENT_TYPEHASH = keccak256(
+        "PurchaseIntent(bytes32 intentId,address payer,uint256 microFee,uint256 assetPrice,bytes32 assetId,address nftContract)"
+    );
+
+    // Purchase intent status
+    enum PurchaseStatus {
+        Pending,
+        MicroFeePaid,
+        Completed,
+        Cancelled
+    }
+
+    // Purchase intent structure
+    struct PurchaseIntent {
+        bytes32 intentId;
+        address payer;
+        uint256 microFee;         // 0.01 tCRO for AI agent processing
+        uint256 assetPrice;       // Full NFT/RWA price
+        bytes32 assetId;
+        address nftContract;      // ERC-721 contract or RWA Registry
+        uint256 tokenId;          // NFT token ID (set after mint/transfer)
+        uint256 createdAt;
+        PurchaseStatus status;
+    }
+
+    mapping(bytes32 => PurchaseIntent) public purchaseIntents;
+
+    // Events
+    event PurchaseIntentCreated(
+        bytes32 indexed intentId,
+        address indexed payer,
+        uint256 microFee,
+        uint256 assetPrice,
+        bytes32 assetId,
+        address nftContract
+    );
+
+    event MicroFeePaid(
+        bytes32 indexed intentId,
+        address indexed payer,
+        uint256 amount
+    );
+
+    event PurchaseCompleted(
+        bytes32 indexed intentId,
+        address indexed to,
+        uint256 tokenId,
+        address nftContract
+    );
+
+    event PurchaseCancelled(bytes32 indexed intentId);
+
+    /**
+     * @notice Initialize EIP-712 domain separator
+     * @dev Called during contract initialization
+     */
+    function initializeDomain() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        DOMAIN_SEPARATOR = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256(bytes("Crobox402 Payment Gateway")),
+                keccak256(bytes("1")),
+                block.chainid,
+                address(this)
+            )
+        );
+    }
+
+    /**
+     * @notice Create a new purchase intent with x402 micro-fee
+     * @param intentId Unique identifier
+     * @param payer Buyer address
+     * @param microFee AI agent processing fee (0.01 tCRO)
+     * @param assetPrice Full asset price
+     * @param assetId Asset identifier hash
+     * @param nftContract NFT contract address or RWA Registry
+     */
+    function createPurchaseIntent(
+        bytes32 intentId,
+        address payer,
+        uint256 microFee,
+        uint256 assetPrice,
+        bytes32 assetId,
+        address nftContract
+    ) external returns (bytes32) {
+        require(purchaseIntents[intentId].createdAt == 0, "Intent exists");
+        require(payer != address(0), "Invalid payer");
+        require(nftContract != address(0), "Invalid NFT contract");
+        require(microFee >= 0.01 ether, "Micro-fee must be at least 0.01 tCRO");
+
+        purchaseIntents[intentId] = PurchaseIntent({
+            intentId: intentId,
+            payer: payer,
+            microFee: microFee,
+            assetPrice: assetPrice,
+            assetId: assetId,
+            nftContract: nftContract,
+            tokenId: 0,
+            createdAt: block.timestamp,
+            status: PurchaseStatus.Pending
+        });
+
+        emit PurchaseIntentCreated(
+            intentId,
+            payer,
+            microFee,
+            assetPrice,
+            assetId,
+            nftContract
+        );
+
+        return intentId;
+    }
+
+    /**
+     * @notice Pay the micro-fee for AI agent processing
+     * @param intentId Purchase intent ID
+     */
+    function payMicroFee(bytes32 intentId) external payable nonReentrant {
+        PurchaseIntent storage intent = purchaseIntents[intentId];
+        
+        require(intent.createdAt > 0, "Intent does not exist");
+        require(intent.status == PurchaseStatus.Pending, "Invalid status");
+        require(msg.sender == intent.payer, "Only payer can pay");
+        require(msg.value == intent.microFee, "Incorrect micro-fee amount");
+
+        intent.status = PurchaseStatus.MicroFeePaid;
+        
+        // Transfer micro-fee to platform for AI agent operations
+        (bool success, ) = platformWallet.call{value: msg.value}("");
+        require(success, "Fee transfer failed");
+
+        totalMicroPayments++;
+
+        emit MicroFeePaid(intentId, msg.sender, msg.value);
+    }
+
+    /**
+     * @notice Execute purchase: verify payment, transfer NFT
+     * @param intentId Purchase intent ID
+     * @param tokenId NFT token ID to transfer
+     */
+    function executePurchase(bytes32 intentId, uint256 tokenId, address nftOwner) 
+        external 
+        payable 
+        nonReentrant 
+        onlyRole(EXECUTOR_ROLE) 
+    {
+        PurchaseIntent storage intent = purchaseIntents[intentId];
+        
+        require(intent.createdAt > 0, "Intent does not exist");
+        require(intent.status == PurchaseStatus.MicroFeePaid, "Micro-fee not paid");
+        require(msg.value == intent.assetPrice, "Incorrect asset price");
+
+        // Update intent
+        intent.tokenId = tokenId;
+        intent.status = PurchaseStatus.Completed;
+
+        // Transfer NFT to buyer using safeTransferFrom (ERC-721)
+        // The nftOwner must have approved this contract as operator
+        IERC721(intent.nftContract).safeTransferFrom(
+            nftOwner,
+            intent.payer,
+            tokenId
+        );
+
+        totalVolume += intent.assetPrice;
+
+        emit PurchaseCompleted(intentId, intent.payer, tokenId, intent.nftContract);
+    }
+
+    /**
+     * @notice Cancel a purchase intent (before completion)
+     * @param intentId Purchase intent ID
+     */
+    function cancelPurchaseIntent(bytes32 intentId) external {
+        PurchaseIntent storage intent = purchaseIntents[intentId];
+        
+        require(intent.createdAt > 0, "Intent does not exist");
+        require(
+            msg.sender == intent.payer || hasRole(DEFAULT_ADMIN_ROLE, msg.sender),
+            "Not authorized"
+        );
+        require(
+            intent.status == PurchaseStatus.Pending || 
+            intent.status == PurchaseStatus.MicroFeePaid,
+            "Cannot cancel completed purchase"
+        );
+
+        intent.status = PurchaseStatus.Cancelled;
+
+        emit PurchaseCancelled(intentId);
+    }
+
+    /**
+     * @notice Get purchase intent details
+     * @param intentId Purchase intent ID
+     */
+    function getPurchaseIntent(bytes32 intentId) 
+        external 
+        view 
+        returns (PurchaseIntent memory) 
+    {
+        return purchaseIntents[intentId];
+    }
+
+    /**
+     * @notice Verify EIP-712 signature for purchase intent
+     * @param intentId Intent ID
+     * @param payer Payer address
+     * @param microFee Micro-fee amount
+     * @param assetPrice Asset price
+     * @param assetId Asset identifier
+     * @param nftContract NFT contract address
+     * @param signature EIP-712 signature
+     */
+    function verifyPurchaseSignature(
+        bytes32 intentId,
+        address payer,
+        uint256 microFee,
+        uint256 assetPrice,
+        bytes32 assetId,
+        address nftContract,
+        bytes memory signature
+    ) public view returns (bool) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                PURCHASE_INTENT_TYPEHASH,
+                intentId,
+                payer,
+                microFee,
+                assetPrice,
+                assetId,
+                nftContract
+            )
+        );
+
+        bytes32 digest = keccak256(
+            abi.encodePacked("\x19\x01", DOMAIN_SEPARATOR, structHash)
+        );
+
+        return recoverSigner(digest, signature) == payer;
+    }
+
+    /**
+     * @notice Recover signer from signature
+     */
+    function recoverSigner(bytes32 hash, bytes memory signature) 
+        internal 
+        pure 
+        returns (address) 
+    {
+        require(signature.length == 65, "Invalid signature length");
+
+        bytes32 r;
+        bytes32 s;
+        uint8 v;
+
+        assembly {
+            r := mload(add(signature, 32))
+            s := mload(add(signature, 64))
+            v := byte(0, mload(add(signature, 96)))
+        }
+
+        if (v < 27) {
+            v += 27;
+        }
+
+        require(v == 27 || v == 28, "Invalid signature 'v' value");
+
+        return ecrecover(hash, v, r, s);
+    }
+
     // Receive function to accept CRO
     receive() external payable {}
+}
+
+// ERC-721 interface for NFT transfers
+interface IERC721 {
+    function safeTransferFrom(address from, address to, uint256 tokenId) external;
+    function ownerOf(uint256 tokenId) external view returns (address);
+    function approve(address to, uint256 tokenId) external;
 }

@@ -61,6 +61,61 @@ async function main() {
   console.log("✅ BatchPaymentProcessor deployed to:", batchProcessorAddress);
   console.log("   Gas savings: ~70% vs individual transactions\n");
 
+  // Initialize EIP-712 domain separator for purchase intents
+  console.log("Initializing EIP-712 domain separator...");
+  await paymentGateway.initializeDomain();
+  console.log("✅ Domain separator initialized\n");
+
+  // Deploy RWARegistry for mock NFTs
+  console.log("Deploying RWARegistry (Mock NFT support)...");
+  const RWARegistry = await hre.ethers.getContractFactory("RWARegistry");
+  const rwaRegistry = await RWARegistry.deploy();
+  await rwaRegistry.waitForDeployment();
+  const rwaRegistryAddress = await rwaRegistry.getAddress();
+
+  console.log("✅ RWARegistry deployed to:", rwaRegistryAddress);
+  console.log("   ERC-721 compatible for NFT transfers");
+  console.log("   Mock NFTs: Lazy Ape, BAYC-like collections\n");
+
+  // Mint mock NFTs for testing
+  console.log("Minting mock NFTs for testing...");
+  
+  // Lazy Ape Collection (5 NFTs)
+  const lazyApeNames = [
+    "Lazy Ape #1 - Gold Chain",
+    "Lazy Ape #2 - Diamond Eyes",
+    "Lazy Ape #3 - Crown",
+    "Lazy Ape #4 - Laser Eyes",
+    "Lazy Ape #5 - Rainbow Fur"
+  ];
+  const lazyApePrices = [
+    hre.ethers.parseEther("1.5"),   // 1.5 CRO
+    hre.ethers.parseEther("2.0"),   // 2.0 CRO
+    hre.ethers.parseEther("1.8"),   // 1.8 CRO
+    hre.ethers.parseEther("2.5"),   // 2.5 CRO
+    hre.ethers.parseEther("3.0")    // 3.0 CRO
+  ];
+
+  const lazyApeTokenIds = [];
+  for (let i = 0; i < lazyApeNames.length; i++) {
+    const tx = await rwaRegistry.mintMockNFT(
+      deployer.address,  // Mint to deployer (who will list them for sale)
+      6,  // AssetType.NFT_COLLECTION
+      lazyApeNames[i],
+      lazyApePrices[i]
+    );
+    await tx.wait();
+    lazyApeTokenIds.push(i + 1);
+    console.log(`   ✅ Minted: ${lazyApeNames[i]} (${hre.ethers.formatEther(lazyApePrices[i])} CRO)`);
+  }
+
+  console.log(`\n✅ ${lazyApeTokenIds.length} Lazy Ape NFTs minted\n`);
+
+  // Approve PaymentGateway to transfer NFTs
+  console.log("Approving PaymentGateway for NFT transfers...");
+  await rwaRegistry.setApprovalForAll(paymentGatewayAddress, true);
+  console.log("✅ Approval granted\n");
+
   // Save deployment addresses
   const deploymentInfo = {
     network: hre.network.name,
@@ -73,13 +128,36 @@ async function main() {
         platformFee: platformFee,
         usdcToken: usdcAddress,
         backendExecutor: backendWallet,
-        features: ["one-time-payments", "micro-payments", "role-based-access", "dynamic-pricing"],
+        features: [
+          "one-time-payments", 
+          "micro-payments", 
+          "role-based-access", 
+          "dynamic-pricing",
+          "x402-purchase-intents",
+          "eip-712-signatures",
+          "nft-transfers"
+        ],
         explorerUrl: `https://explorer.cronos.org/testnet/address/${paymentGatewayAddress}`
       },
       BatchPaymentProcessor: {
         address: batchProcessorAddress,
         explorerUrl: `https://explorer.cronos.org/testnet/address/${batchProcessorAddress}`
+      },
+      RWARegistry: {
+        address: rwaRegistryAddress,
+        erc721Compatible: true,
+        mockNFTsMinted: lazyApeTokenIds.length,
+        mockCollections: ["Lazy Ape"],
+        explorerUrl: `https://explorer.cronos.org/testnet/address/${rwaRegistryAddress}`
       }
+    },
+    mockNFTs: {
+      lazyApe: lazyApeTokenIds.map((id, idx) => ({
+        tokenId: id,
+        name: lazyApeNames[idx],
+        price: hre.ethers.formatEther(lazyApePrices[idx]) + " CRO",
+        contract: rwaRegistryAddress
+      }))
     }
   };
 
