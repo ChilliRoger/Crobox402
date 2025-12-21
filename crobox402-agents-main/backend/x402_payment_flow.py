@@ -117,7 +117,7 @@ class X402PaymentHeaders:
                 "description": description,
                 "type": "recurring_monitoring"
             },
-            \"instructions\": {
+            "instructions": {
                 "step1": f"Deposit {total_amount} CRO to create micro-payment intent",
                 "step2": "Backend will automatically execute payments every hour",
                 "step3": "Monitoring will continue until cycles are exhausted",

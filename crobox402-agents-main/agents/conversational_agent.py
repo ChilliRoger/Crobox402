@@ -47,36 +47,39 @@ class AgentResponse:
 class IntentClassifier:
     """Simple rule-based intent classifier (can be replaced with ML model)"""
     
-    # Intent patterns
+    # Intent patterns (order matters - more specific patterns first!)
     PATTERNS = {
-        "search_nft": [
-            r"(show|find|get|search|list).*nft",
-            r"nft.*under.*\$?(\d+)",
-            r"cheap.*nft",
-            r"(bayc|bored ape|mutant)",
+        # Most specific patterns first
+        "conditional_buy": [
+            r"\b(buy|purchase)\b.*\b(if|when)\b",  # "buy if" or "purchase when"
+            r"\b(buy|purchase)\b.*(below|above|drops|rises)",  # "buy below $X"
+            r"\b(auto|automatically)\b.*(buy|purchase)",  # "automatically buy"
+            r"\b(buy|purchase)\b.*\b(condition|trigger)",  # "buy on condition"
         ],
-        "search_rwa": [
-            r"(show|find|get|search|list).*rwa",
-            r"(real world asset|tokenized|real estate|gold|oil|bond)",
-            r"rwa.*under.*\$?(\d+)",
+        "set_alert": [
+            r"\b(alert|notify|tell me|let me know)\b.*\b(when|if)\b",  # "alert me when"
+            r"\bset\b.*\balert\b",  # "set alert"
+            r"\bmonitor\b.*\bprice\b",  # "monitor price"
         ],
+        # Then less specific patterns
         "check_price": [
             r"(what|check|get).*price",
             r"how much.*cost",
             r"floor price",
             r"(cro|eth|btc).*price",
         ],
-        "set_alert": [
-            r"(alert|notify|tell me).*when",
-            r"set.*alert",
-            r"monitor.*price",
-            r"if.*drops",
-            r"when.*below",
+        "search_nft": [
+            r"(show|find|get|search|list).*nft",
+            r"nft.*under.*\$?(\d+)",
+            r"cheap.*nft",
+        ],
+        "search_rwa": [
+            r"(show|find|get|search|list).*rwa",
+            r"(real world asset|tokenized|real estate|gold|oil|bond)",
+            r"rwa.*under.*\$?(\d+)",
         ],
         "buy": [
             r"(buy|purchase|get).*this",
-            r"buy.*if",
-            r"purchase.*when",
             r"i want to buy",
         ],
         "help": [
@@ -89,6 +92,7 @@ class IntentClassifier:
         query_lower = query.lower()
         
         # Check each intent pattern
+        # Priority is given to earlier patterns in the dict (more specific)
         best_intent = "help"
         best_confidence = 0.3
         entities = {}
@@ -97,11 +101,16 @@ class IntentClassifier:
             for pattern in patterns:
                 match = re.search(pattern, query_lower)
                 if match:
-                    confidence = 0.8 if match.groups() else 0.6
+                    # Give higher confidence to patterns with capture groups
+                    # and to earlier patterns (more specific)
+                    confidence = 0.9 if match.groups() else 0.85
+                    
+                    # First match of a type wins (since dict is ordered by specificity)
                     if confidence > best_confidence:
                         best_intent = intent_type
                         best_confidence = confidence
                         entities = self._extract_entities(query_lower, match)
+                        # Don't break - keep checking for even better matches
         
         return Intent(
             type=best_intent,
@@ -199,6 +208,8 @@ class ConversationalAgent:
             return await self._handle_check_price(intent)
         elif intent.type == "set_alert":
             return await self._handle_set_alert(intent)
+        elif intent.type == "conditional_buy":
+            return await self._handle_conditional_buy(intent)
         elif intent.type == "buy":
             return await self._handle_buy(intent)
         elif intent.type == "help":
@@ -419,6 +430,89 @@ class ConversationalAgent:
             response=response_text,
             intent=intent,
             action="guide_purchase"
+        )
+    
+    async def _handle_conditional_buy(self, intent: Intent) -> AgentResponse:
+        """Handle conditional purchase requests (e.g., 'Buy DOODLES if floor drops below $1200')"""
+        entities = intent.entities
+        collection = entities.get("collection")
+        condition = entities.get("condition", {})
+        max_price = condition.get("value", 0)
+        operator = condition.get("operator", "<")
+        
+        # Extract collection from query if not found
+        if not collection:
+            query_upper = intent.original_query.upper()
+            popular_collections = ['BAYC', 'MAYC', 'AZUKI', 'DOODLES', 'MOONBIRDS', 'CRYPTOPUNKS']
+            for col in popular_collections:
+                if col in query_upper:
+                    collection = col
+                    break
+        
+        # Get current price
+        current_price = None
+        if self.price_service and collection:
+            price_data = await self.price_service.get_nft_floor_price(collection)
+            if price_data:
+                current_price = price_data['price']
+        
+        if not collection or not max_price:
+            return AgentResponse(
+                response="🤔 I need more details for your conditional purchase:\n"
+                        "• Which NFT collection? (e.g., BAYC, DOODLES, AZUKI)\n"
+                        "• At what price? (e.g., 'if floor drops below $1200')\n\n"
+                        "Example: 'Buy DOODLES if floor drops below $1200'",
+                intent=intent,
+                action="request_details"
+            )
+        
+        # Calculate estimated costs
+        service_fee = 0.05 * 7  # 7 days monitoring
+        execution_fee = 0.02
+        estimated_total = max_price + execution_fee + service_fee
+        
+        # Prepare conditional purchase data
+        condition_type = "below" if operator == "<" else "above"
+        
+        response_text = f"🎯 **Conditional Purchase Setup**\n\n"
+        response_text += f"**Asset:** {collection} NFT\n"
+        response_text += f"**Condition:** Floor price {condition_type} ${max_price:,.0f}\n"
+        if current_price:
+            response_text += f"**Current Floor:** ${current_price:,.0f}\n"
+            if condition_type == "below" and current_price > max_price:
+                savings = ((current_price - max_price) / current_price) * 100
+                response_text += f"**Potential Savings:** {savings:.1f}% if condition triggers\n"
+        response_text += f"\n**Costs:**\n"
+        response_text += f"• Monitoring (7 days): {service_fee:.3f} CRO\n"
+        response_text += f"• Execution fee: {execution_fee:.3f} CRO\n"
+        response_text += f"• Max purchase amount: ${max_price:,.0f}\n"
+        response_text += f"• **Estimated Total:** ${estimated_total:,.2f}\n\n"
+        response_text += f"⚠️ **Risk Notice:**\n"
+        response_text += f"• Purchase executes automatically when condition met\n"
+        response_text += f"• Funds will be escrowed until execution or expiry\n"
+        response_text += f"• Monitor active for 7 days\n\n"
+        response_text += f"💳 **Payment required to activate** (x402 micro-payment)"
+        
+        # Prepare purchase configuration
+        purchase_config = {
+            "type": "conditional_purchase",
+            "asset_type": "nft",
+            "asset_id": collection,
+            "condition_type": condition_type,
+            "target_price": max_price,
+            "max_purchase_amount": max_price,
+            "service_fee": service_fee,
+            "execution_fee": execution_fee,
+            "duration_days": 7,
+            "estimated_total": estimated_total,
+            "current_price": current_price
+        }
+        
+        return AgentResponse(
+            response=response_text,
+            intent=intent,
+            action="setup_conditional_purchase",
+            metadata=purchase_config
         )
     
     def _handle_help(self, intent: Intent) -> AgentResponse:

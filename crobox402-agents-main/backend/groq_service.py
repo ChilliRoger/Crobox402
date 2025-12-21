@@ -72,9 +72,13 @@ class GroqNLPService:
         
         system_prompt = """You are an AI assistant for Crobox402, a crypto trading platform.
 Analyze user queries and extract:
-1. Intent: search_nft, search_rwa, check_price, set_alert, buy, sell, help, unknown
+1. Intent: search_nft, search_rwa, check_price, set_alert, conditional_buy, buy, sell, help, unknown
 2. Entities: prices, percentages, collections, conditions, assets
 3. Confidence: 0.0 to 1.0
+
+IMPORTANT: Distinguish between:
+- "conditional_buy": User wants to BUY/PURCHASE when a condition is met (e.g., "buy DOODLES if floor drops below $1200")
+- "set_alert": User only wants a NOTIFICATION when condition is met (e.g., "alert me when BAYC drops")
 
 Respond ONLY with valid JSON in this format:
 {
@@ -87,7 +91,9 @@ Respond ONLY with valid JSON in this format:
         "min_price": 10.0,
         "condition": "below|above|drops|rises",
         "percentage": 10.0,
-        "quantity": 1
+        "quantity": 1,
+        "target_price": 1200.0,
+        "condition_type": "below|above"
     },
     "reasoning": "brief explanation"
 }
@@ -95,6 +101,8 @@ Respond ONLY with valid JSON in this format:
 Examples:
 - "Show me cheap NFTs under $100" -> {"intent": "search_nft", "confidence": 0.9, "entities": {"asset_type": "nft", "max_price": 100.0}}
 - "Alert me when BAYC drops below 10k" -> {"intent": "set_alert", "confidence": 0.95, "entities": {"collection": "BAYC", "condition": "below", "price": 10000.0}}
+- "Buy DOODLES if floor drops below $1200" -> {"intent": "conditional_buy", "confidence": 0.95, "entities": {"collection": "DOODLES", "condition_type": "below", "target_price": 1200.0}}
+- "Purchase AZUKI when price below 5000" -> {"intent": "conditional_buy", "confidence": 0.9, "entities": {"collection": "AZUKI", "condition_type": "below", "target_price": 5000.0}}
 - "What's the price of CRO?" -> {"intent": "check_price", "confidence": 0.95, "entities": {"asset": "CRO"}}
 - "I want to invest in tokenized gold" -> {"intent": "search_rwa", "confidence": 0.9, "entities": {"asset_type": "rwa", "keywords": ["gold"]}}
 """
@@ -196,7 +204,39 @@ Examples:
                 reasoning='Regex: Price check pattern detected'
             )
         
-        # Set alert
+        # Conditional buy (check BEFORE set_alert)
+        if re.search(r'\b(buy|purchase)\b.*(if|when)', query_lower):
+            entities = {}
+            
+            # Extract condition type
+            if re.search(r'(drop|fall|below|under|less than|<)', query_lower):
+                entities['condition_type'] = 'below'
+            elif re.search(r'(rise|above|over|more than|>)', query_lower):
+                entities['condition_type'] = 'above'
+            
+            # Extract target price
+            price_match = re.search(r'\$?(\d+(?:,\d+)?(?:\.\d+)?)\s*(?:k|thousand)?', query_lower)
+            if price_match:
+                value = float(price_match.group(1).replace(',', ''))
+                if 'k' in query_lower or 'thousand' in query_lower:
+                    value *= 1000
+                entities['target_price'] = value
+            
+            # Extract collection
+            collections = ['bayc', 'bored ape', 'azuki', 'doodles', 'mutant', 'moonbirds', 'cryptopunks']
+            for coll in collections:
+                if coll in query_lower:
+                    entities['collection'] = coll.upper().replace('BORED APE', 'BAYC')
+                    break
+            
+            return NLPIntent(
+                intent='conditional_buy',
+                confidence=0.9,
+                entities=entities,
+                reasoning='Regex: Conditional buy pattern detected (buy/purchase + if/when)'
+            )
+        
+        # Set alert (only if NOT a buy query)
         if re.search(r'(alert|notify|tell me when|let me know)', query_lower):
             entities = {}
             

@@ -218,3 +218,8 @@ def get_websocket_manager() -> WebSocketManager:
     if _websocket_manager is None:
         _websocket_manager = WebSocketManager()
     return _websocket_manager
+
+
+def init_websocket_manager() -> WebSocketManager:
+    """Initialize the WebSocket manager (for startup)"""
+    return get_websocket_manager()

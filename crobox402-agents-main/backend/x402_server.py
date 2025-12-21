@@ -1128,6 +1128,253 @@ async def payment_required_handler(request: Request, exc: HTTPException):
 
 
 # ============================================================================
+# CONDITIONAL PURCHASE ENDPOINTS (STEP 5)
+# ============================================================================
+
+class ConditionalPurchaseRequest(BaseModel):
+    """Request to create conditional purchase"""
+    asset_type: str  # "nft" or "rwa"
+    asset_id: str
+    condition_type: str  # "below" or "above"
+    target_price: float
+    max_purchase_amount: float
+    duration_days: int = 7
+
+
+class ActivatePurchaseRequest(BaseModel):
+    """Request to activate purchase after payment"""
+    purchase_id: str
+    payment_tx_hash: str
+
+
+@app.post("/api/conditional-purchase/create")
+async def create_conditional_purchase_endpoint(
+    request: ConditionalPurchaseRequest,
+    user_address: str = Depends(get_current_user)
+):
+    """
+    Create a conditional purchase (Step 5: Autonomous Conditional Purchases)
+    
+    Returns x402 payment requirement with service fee + escrow amounts
+    
+    Requires: Wallet authentication
+    Returns: 402 Payment Required with purchase configuration
+    """
+    try:
+        from backend.conditional_purchase_service import get_conditional_purchase_service
+        
+        conditional_purchase_svc = get_conditional_purchase_service()
+        if not conditional_purchase_svc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Conditional purchase service not initialized"
+            )
+        
+        # Create conditional purchase (generates payment intent)
+        purchase_data = await conditional_purchase_svc.create_conditional_purchase(
+            user_address=user_address,
+            asset_type=request.asset_type,
+            asset_id=request.asset_id,
+            condition_type=request.condition_type,
+            target_price=request.target_price,
+            max_purchase_amount=request.max_purchase_amount,
+            duration_days=request.duration_days
+        )
+        
+        # Return 402 Payment Required with x402 v2 compliant response
+        from backend.x402_payment_flow import X402PaymentHeaders
+        
+        # Create payment response
+        payment_gateway_address = os.getenv("PAYMENT_GATEWAY_ADDRESS")
+        
+        payment_response = X402PaymentHeaders.create_payment_required_response(
+            intent_id=purchase_data["intent_id"],
+            amount_per_cycle=purchase_data["service_fee"],
+            token="0x0000000000000000000000000000000000000000",  # CRO native token
+            max_cycles=purchase_data["duration_days"],
+            feature_name="conditional_purchase",
+            payment_address=payment_gateway_address,
+            chain_id=338,
+            description=f"Conditional purchase: {request.asset_id} {request.condition_type} ${request.target_price:,.0f}"
+        )
+        
+        # Add purchase_id to metadata for client
+        if "body" in payment_response and "x402_v2" in payment_response["body"]:
+            if "accepts" in payment_response["body"]["x402_v2"]:
+                payment_response["body"]["x402_v2"]["accepts"][0]["metadata"]["purchase_id"] = purchase_data["purchase_id"]
+                payment_response["body"]["x402_v2"]["accepts"][0]["metadata"]["asset_id"] = request.asset_id
+                payment_response["body"]["x402_v2"]["accepts"][0]["metadata"]["condition_type"] = request.condition_type
+                payment_response["body"]["x402_v2"]["accepts"][0]["metadata"]["target_price"] = request.target_price
+        
+        logger.info(f"Created conditional purchase: {purchase_data['purchase_id']}")
+        logger.info(f"  Asset: {request.asset_id} {request.condition_type} ${request.target_price}")
+        
+        return JSONResponse(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            content=payment_response
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to create conditional purchase: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to create conditional purchase: {str(e)}"
+        )
+
+
+@app.post("/api/conditional-purchase/activate")
+async def activate_conditional_purchase_endpoint(
+    request: ActivatePurchaseRequest,
+    user_address: str = Depends(get_current_user)
+):
+    """
+    Activate conditional purchase after payment verified
+    
+    Starts monitoring and will execute purchase when condition met
+    
+    Requires: Wallet authentication, Valid payment tx
+    Returns: 200 OK with active purchase details
+    """
+    try:
+        from backend.conditional_purchase_service import get_conditional_purchase_service
+        
+        conditional_purchase_svc = get_conditional_purchase_service()
+        if not conditional_purchase_svc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Conditional purchase service not initialized"
+            )
+        
+        # Activate purchase
+        purchase = await conditional_purchase_svc.activate_purchase(
+            purchase_id=request.purchase_id,
+            payment_tx_hash=request.payment_tx_hash
+        )
+        
+        return {
+            "success": True,
+            "message": "Conditional purchase activated and monitoring started",
+            "purchase": {
+                "purchase_id": purchase["purchase_id"],
+                "status": purchase["status"],
+                "asset": purchase["asset_id"],
+                "condition": f"{purchase['condition_type']} ${purchase['target_price']:,.0f}",
+                "expires_at": purchase.get("activated_at"),  # Add duration_days to get expiry
+                "payment_tx": purchase["payment_tx"]
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to activate purchase: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to activate purchase: {str(e)}"
+        )
+
+
+@app.get("/api/conditional-purchase/list")
+async def list_conditional_purchases(user_address: str = Depends(get_current_user)):
+    """Get all conditional purchases for authenticated user"""
+    try:
+        from backend.conditional_purchase_service import get_conditional_purchase_service
+        
+        conditional_purchase_svc = get_conditional_purchase_service()
+        if not conditional_purchase_svc:
+            return {"purchases": []}
+        
+        purchases = conditional_purchase_svc.get_user_purchases(user_address)
+        
+        return {
+            "purchases": purchases,
+            "count": len(purchases)
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to list purchases: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+
+@app.get("/api/conditional-purchase/{purchase_id}")
+async def get_conditional_purchase(
+    purchase_id: str,
+    user_address: str = Depends(get_current_user)
+):
+    """Get details of a specific conditional purchase"""
+    try:
+        from backend.conditional_purchase_service import get_conditional_purchase_service
+        
+        conditional_purchase_svc = get_conditional_purchase_service()
+        if not conditional_purchase_svc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Service not available"
+            )
+        
+        purchase = conditional_purchase_svc.get_purchase(purchase_id)
+        
+        if not purchase:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Purchase not found"
+            )
+        
+        # Verify ownership
+        if purchase["user_address"].lower() != user_address.lower():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied"
+            )
+        
+        return purchase
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get purchase: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+
+@app.delete("/api/conditional-purchase/{purchase_id}/cancel")
+async def cancel_conditional_purchase(
+    purchase_id: str,
+    user_address: str = Depends(get_current_user)
+):
+    """Cancel an active conditional purchase"""
+    try:
+        from backend.conditional_purchase_service import get_conditional_purchase_service
+        
+        conditional_purchase_svc = get_conditional_purchase_service()
+        if not conditional_purchase_svc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Service not available"
+            )
+        
+        result = await conditional_purchase_svc.cancel_purchase(purchase_id, user_address)
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to cancel purchase: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+
+# ============================================================================
 # STARTUP/SHUTDOWN EVENTS
 # ============================================================================
 
@@ -1157,6 +1404,37 @@ async def startup_event():
             from backend.monitoring_service import init_monitoring_service
             monitoring_svc = await init_monitoring_service(micro_payment_svc)
             logger.info(f"✅ Monitoring service initialized")
+            
+            # Initialize WebSocket manager
+            from backend.websocket_manager import init_websocket_manager
+            websocket_mgr = init_websocket_manager()
+            logger.info(f"✅ WebSocket manager initialized")
+            
+            # Initialize price service
+            from backend.price_service import get_price_service
+            price_svc = get_price_service()
+            logger.info(f"✅ Price service initialized")
+            
+            # Initialize batch processor service (placeholder)
+            from backend.batch_processor_service import init_batch_processor_service
+            batch_processor_address = os.getenv("BATCH_PROCESSOR_ADDRESS")
+            batch_svc = init_batch_processor_service(
+                rpc_url=rpc_url,
+                contract_address=batch_processor_address,
+                private_key=private_key
+            )
+            logger.info(f"✅ Batch processor service initialized")
+            logger.info(f"   Contract: {batch_processor_address}")
+            
+            # Initialize conditional purchase service
+            from backend.conditional_purchase_service import init_conditional_purchase_service
+            conditional_purchase_svc = init_conditional_purchase_service(
+                micro_payment_svc,
+                batch_svc,
+                price_svc,
+                websocket_mgr
+            )
+            logger.info(f"✅ Conditional purchase service initialized")
             
         else:
             logger.warning("⚠️  Micro-payment service not initialized - missing configuration")
