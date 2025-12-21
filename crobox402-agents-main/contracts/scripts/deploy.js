@@ -20,16 +20,36 @@ async function main() {
     console.warn("⚠️  Warning: Low balance. Get test CRO from https://cronos.org/faucet\n");
   }
 
-  // Deploy PaymentGateway
-  console.log("Deploying PaymentGateway...");
+  // USDC on Cronos Testnet - using real USDC if available, otherwise zero address
+  // Cronos Testnet USDC: 0xb5C6E18e6F163b78C4E3b21e04DF06EFB717d2a8 (if deployed)
+  // For now, we'll deploy without USDC and configure it later via setUSDCToken()
+  const usdcAddress = process.env.CRONOS_USDC_ADDRESS || "0x0000000000000000000000000000000000000000";
+  
+  // Backend wallet address for executor role
+  const backendWallet = process.env.X402_WALLET_ADDRESS || deployer.address;
+  
+  // Deploy PaymentGateway with micro-payment support
+  console.log("Deploying PaymentGateway with micro-payment support...");
   const platformFee = 250; // 2.5%
   const PaymentGateway = await hre.ethers.getContractFactory("PaymentGateway");
-  const paymentGateway = await PaymentGateway.deploy(platformFee);
+  const paymentGateway = await PaymentGateway.deploy(platformFee, usdcAddress);
   await paymentGateway.waitForDeployment();
   const paymentGatewayAddress = await paymentGateway.getAddress();
 
   console.log("✅ PaymentGateway deployed to:", paymentGatewayAddress);
-  console.log("   Platform fee:", platformFee / 100, "%\n");
+  console.log("   Platform fee:", platformFee / 100, "%");
+  console.log("   USDC token:", usdcAddress === "0x0000000000000000000000000000000000000000" ? "Not configured (CRO only)" : usdcAddress);
+  console.log("   Features: One-time payments + Micro-payments");
+  console.log("   Access control: Role-based (Executor, PriceManager)\n");
+
+  // Grant executor role to backend wallet
+  if (backendWallet !== deployer.address) {
+    console.log("Granting executor role to backend wallet:", backendWallet);
+    await paymentGateway.addExecutor(backendWallet);
+    console.log("✅ Executor role granted\n");
+  } else {
+    console.log("ℹ️  Deployer is executor (backend wallet not configured)\n");
+  }
 
   // Deploy BatchPaymentProcessor
   console.log("Deploying BatchPaymentProcessor...");
@@ -51,6 +71,9 @@ async function main() {
       PaymentGateway: {
         address: paymentGatewayAddress,
         platformFee: platformFee,
+        usdcToken: usdcAddress,
+        backendExecutor: backendWallet,
+        features: ["one-time-payments", "micro-payments", "role-based-access", "dynamic-pricing"],
         explorerUrl: `https://explorer.cronos.org/testnet/address/${paymentGatewayAddress}`
       },
       BatchPaymentProcessor: {
@@ -93,6 +116,8 @@ async function main() {
   console.log("📝 Add these to your .env file:");
   console.log(`PAYMENT_GATEWAY_ADDRESS=${paymentGatewayAddress}`);
   console.log(`BATCH_PROCESSOR_ADDRESS=${batchProcessorAddress}`);
+  console.log(`# Optional: Set USDC address if you want ERC20 support`);
+  console.log(`# CRONOS_USDC_ADDRESS=<usdc_token_address>`);
   console.log();
 
   // Verification instructions
