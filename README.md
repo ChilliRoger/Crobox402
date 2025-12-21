@@ -7,7 +7,7 @@
 [![Cronos](https://img.shields.io/badge/Blockchain-Cronos-0B1426)](https://cronos.org)
 [![x402](https://img.shields.io/badge/Protocol-x402-00D4AA)](https://github.com/crypto-com/x402-protocol)
 [![Status](https://img.shields.io/badge/status-production_ready-success.svg)]()
-[![Coverage](https://img.shields.io/badge/dynamic_data-100%25-brightgreen)]()
+
 
 **Intelligent • Autonomous • Verifiable**
 

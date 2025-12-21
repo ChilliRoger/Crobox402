@@ -1,0 +1,21 @@
+{
+  "name": "crobox402-frontend",
+  "version": "1.0.0",
+  "description": "Frontend for Crobox402 Agentic Finance Platform",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "viem": "^2.7.0",
+    "wagmi": "^2.5.0",
+    "@wagmi/core": "^2.6.0",
+    "@wagmi/connectors": "^4.1.0",
+    "@tanstack/react-query": "^5.17.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0"
+  }
+}
