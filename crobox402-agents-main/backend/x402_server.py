@@ -10,8 +10,9 @@ import sys
 from pathlib import Path
 from typing import Dict, Any, Optional
 from datetime import datetime, timedelta
-from fastapi import FastAPI, HTTPException, Request, Header, status
+from fastapi import FastAPI, HTTPException, Request, Header, status, Depends
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from loguru import logger
@@ -26,6 +27,7 @@ sys.path.insert(0, str(project_root / "backend"))
 
 from agents.payment_intent_agent import PaymentIntentAgent, PaymentIntent
 from backend.cronos_verifier import CronosPaymentVerifier
+from backend.session_manager import session_manager
 
 # Import conversational agent and workflow manager at startup
 try:
@@ -89,6 +91,43 @@ payment_verifier = CronosPaymentVerifier(
 payment_records: Dict[str, Dict[str, Any]] = {}
 active_intents: Dict[str, PaymentIntent] = {}
 
+# Security scheme for JWT bearer tokens
+security = HTTPBearer()
+
+
+# Authentication dependency
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
+    """
+    Dependency to extract and verify JWT token from Authorization header
+    Returns wallet address if valid, raises HTTPException if invalid
+    """
+    token = credentials.credentials
+    session = session_manager.verify_token(token)
+    
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session"
+        )
+    
+    return session["address"]
+
+
+# Optional authentication (returns None if not authenticated)
+async def get_current_user_optional(request: Request) -> Optional[str]:
+    """
+    Optional authentication - returns wallet address if valid token provided,
+    None otherwise. Does not raise exception.
+    """
+    auth_header = request.headers.get("Authorization")
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return None
+    
+    token = auth_header.split(" ")[1]
+    session = session_manager.verify_token(token)
+    
+    return session["address"] if session else None
+
 
 # Pydantic models
 class PurchaseRequest(BaseModel):
@@ -115,6 +154,20 @@ class PaymentProof(BaseModel):
     timestamp: Optional[int] = None
 
 
+class SessionCreateRequest(BaseModel):
+    """Request model for creating a session"""
+    address: str
+    message: str
+    signature: str
+
+
+class SessionResponse(BaseModel):
+    """Response model for session operations"""
+    address: str
+    token: str
+    expires_at: str
+
+
 # Health check endpoint
 @app.get("/health")
 async def health_check():
@@ -138,6 +191,99 @@ async def get_config():
         "facilitator": FACILITATOR_URL,
         "supported_currencies": ["TCRO", "USDC"],
         "gas_token": "TCRO"
+    }
+
+
+# ============================================================================
+# SESSION MANAGEMENT ENDPOINTS (Step 2)
+# ============================================================================
+
+@app.post("/api/session", response_model=SessionResponse)
+async def create_session(request: SessionCreateRequest):
+    """
+    Create a new authenticated session with wallet signature verification
+    
+    Process:
+    1. Verify the EIP-191 signature matches the provided address
+    2. Generate a JWT session token (24h expiry)
+    3. Return session data for frontend storage
+    
+    No gas fees - signature verification happens off-chain
+    """
+    try:
+        # Create session with signature verification
+        session = session_manager.create_session(
+            address=request.address,
+            message=request.message,
+            signature=request.signature
+        )
+        
+        if not session:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid signature - could not verify wallet ownership"
+            )
+        
+        logger.info(f"✅ Session created for wallet: {request.address}")
+        
+        return SessionResponse(
+            address=session["address"],
+            token=session["token"],
+            expires_at=session["expires_at"]
+        )
+        
+    except Exception as e:
+        logger.error(f"Session creation error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Session creation failed: {str(e)}"
+        )
+
+
+@app.get("/api/session/verify")
+async def verify_session(address: str = Depends(get_current_user)):
+    """
+    Verify the current session is valid
+    
+    Requires: Authorization header with Bearer token
+    Returns: Wallet address and session status
+    """
+    return {
+        "valid": True,
+        "address": address,
+        "message": "Session is valid",
+        "timestamp": datetime.now().isoformat()
+    }
+
+
+@app.delete("/api/session")
+async def revoke_session(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """
+    Revoke/logout the current session
+    
+    Requires: Authorization header with Bearer token
+    """
+    token = credentials.credentials
+    revoked = session_manager.revoke_session(token)
+    
+    if revoked:
+        return {
+            "success": True,
+            "message": "Session revoked successfully"
+        }
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session not found"
+        )
+
+
+@app.get("/api/session/stats")
+async def get_session_stats():
+    """Get session statistics (for monitoring)"""
+    return {
+        "active_sessions": session_manager.get_active_sessions_count(),
+        "timestamp": datetime.now().isoformat()
     }
 
 
@@ -459,19 +605,34 @@ class WorkflowRequest(BaseModel):
 
 
 @app.post("/chat")
-async def chat_endpoint(request: ChatRequest):
+async def chat_endpoint(
+    request: ChatRequest,
+    user_address: Optional[str] = Depends(get_current_user_optional)
+):
     """
     Conversational interface - accepts natural language queries
     Returns structured responses with assets, monitors, etc.
+    
+    Authentication: Optional - Some features require wallet connection
     """
     try:
         if not IMPORTS_SUCCESSFUL:
             raise HTTPException(status_code=500, detail="Agent modules not loaded. Please restart server.")
         
+        # Add user context if authenticated
+        context = request.context or {}
+        if user_address:
+            context["authenticated"] = True
+            context["wallet_address"] = user_address
+            logger.info(f"Chat request from authenticated user: {user_address}")
+        else:
+            context["authenticated"] = False
+            logger.info("Chat request from unauthenticated user")
+        
         # Process message using pre-imported function
         response = await handle_user_query(
             message=request.message,
-            context=request.context
+            context=context
         )
         
         return response
@@ -482,11 +643,20 @@ async def chat_endpoint(request: ChatRequest):
 
 
 @app.post("/monitor/create")
-async def create_monitor(request: MonitorRequest):
-    """Create a price monitor/alert"""
+async def create_monitor(
+    request: MonitorRequest,
+    user_address: str = Depends(get_current_user)
+):
+    """
+    Create a price monitor/alert
+    
+    Authentication: Required - Premium feature for wallet-connected users
+    """
     try:
         if not IMPORTS_SUCCESSFUL:
             raise HTTPException(status_code=500, detail="Monitoring service not loaded")
+        
+        logger.info(f"Creating monitor for user: {user_address}")
         
         # Parse condition
         condition_type = "below"  # default

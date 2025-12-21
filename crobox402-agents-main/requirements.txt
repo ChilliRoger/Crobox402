@@ -14,6 +14,9 @@ web3>=6.0.0
 eth-account>=0.10.0
 py-solc-x>=2.0.0
 
+# Authentication & Security
+PyJWT>=2.8.0
+
 # NLP & AI Processing - FREE GROQ INTEGRATION
 groq>=0.4.0
 spacy>=3.7.0
