@@ -74,6 +74,9 @@ CRONOS_TESTNET_CONFIG = {
     "usdc_address": "0x...",  # To be deployed in Step 4
 }
 
+# Constants
+NATIVE_TOKEN_ADDRESS = "0x0000000000000000000000000000000000000000"  # Zero address represents native token (CRO)
+
 # Environment variables
 WALLET_ADDRESS = os.getenv("X402_WALLET_ADDRESS", "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb")
 NETWORK = os.getenv("X402_NETWORK", "cronos-testnet")
@@ -1190,7 +1193,7 @@ async def create_conditional_purchase_endpoint(
         payment_response = X402PaymentHeaders.create_payment_required_response(
             intent_id=purchase_data["intent_id"],
             amount_per_cycle=purchase_data["service_fee"],
-            token="0x0000000000000000000000000000000000000000",  # CRO native token
+            token=NATIVE_TOKEN_ADDRESS,  # CRO native token
             max_cycles=purchase_data["duration_days"],
             feature_name="conditional_purchase",
             payment_address=payment_gateway_address,
@@ -1371,6 +1374,198 @@ async def cancel_conditional_purchase(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
+        )
+
+
+# ============================================================================
+# WALLET & PAYMENT HISTORY ENDPOINTS (Step 6)
+# ============================================================================
+
+@app.get("/api/wallet/balance")
+async def get_wallet_balance(user_address: str = Depends(get_current_user)):
+    """
+    Get wallet balance for connected user
+    
+    Returns CRO and USDC balances from Cronos testnet
+    """
+    try:
+        from web3 import Web3
+        
+        rpc_url = os.getenv("CRONOS_RPC_URL", "https://evm-t3.cronos.org")
+        w3 = Web3(Web3.HTTPProvider(rpc_url))
+        
+        # Get CRO balance
+        balance_wei = w3.eth.get_balance(user_address)
+        balance_cro = w3.from_wei(balance_wei, 'ether')
+        
+        # Get live CRO price from price service
+        try:
+            # Use the global price_service instance
+            cro_price_data = await price_service.get_price("CRO")
+            cro_price_usd = float(cro_price_data.get("price", 0.08))
+            logger.info(f"💰 Live CRO price: ${cro_price_usd:.4f}")
+        except Exception as e:
+            logger.warning(f"Failed to fetch live CRO price, using fallback: {e}")
+            cro_price_usd = 0.08  # Fallback only if API fails
+        
+        balance_usd = float(balance_cro) * cro_price_usd
+        
+        return {
+            "address": user_address,
+            "cro": {
+                "balance": float(balance_cro),
+                "balance_wei": balance_wei,
+                "usd_value": balance_usd
+            },
+            "network": "Cronos Testnet",
+            "chain_id": 338,
+            "explorer_url": f"https://explorer.cronos.org/testnet/address/{user_address}"
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to get balance: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch wallet balance: {str(e)}"
+        )
+
+
+@app.get("/api/payment/history")
+async def get_payment_history(user_address: str = Depends(get_current_user)):
+    """
+    Get payment history for user
+    
+    Returns all payments (monitoring, conditional purchases, etc.)
+    """
+    try:
+        # Combine payments from different services
+        history = []
+        
+        # Get monitoring tasks
+        from backend.monitoring_service import get_monitoring_service
+        monitoring_svc = get_monitoring_service()
+        
+        if monitoring_svc:
+            tasks = monitoring_svc.get_user_tasks(user_address)
+            for task in tasks:
+                history.append({
+                    "id": task.task_id,
+                    "type": "monitoring",
+                    "description": f"Price monitoring: {task.asset_id}",
+                    "amount_cro": 0.01 * task.cycles,
+                    "status": task.status,
+                    "created_at": task.created_at,
+                    "intent_id": task.intent_id
+                })
+        
+        # Get conditional purchases
+        from backend.conditional_purchase_service import get_conditional_purchase_service
+        conditional_purchase_svc = get_conditional_purchase_service()
+        
+        if conditional_purchase_svc:
+            purchases = conditional_purchase_svc.get_user_purchases(user_address)
+            for purchase in purchases:
+                history.append({
+                    "id": purchase["purchase_id"],
+                    "type": "conditional_purchase",
+                    "description": f"Conditional purchase: {purchase['asset_id']} {purchase['condition_type']} ${purchase['target_price']:,.0f}",
+                    "amount_cro": purchase["service_fee"] + purchase["execution_fee"],
+                    "escrow_amount": purchase.get("total_escrow", 0),
+                    "status": purchase["status"],
+                    "created_at": purchase["created_at"],
+                    "intent_id": purchase.get("intent_id")
+                })
+        
+        # Sort by created_at descending
+        history.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+        
+        # Calculate totals
+        total_spent = sum(h["amount_cro"] for h in history if h["status"] in ["active", "completed", "executed"])
+        total_escrowed = sum(h.get("escrow_amount", 0) for h in history if h["status"] == "active")
+        
+        return {
+            "history": history,
+            "count": len(history),
+            "total_spent_cro": total_spent,
+            "total_escrowed_cro": total_escrowed,
+            "user_address": user_address
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to get payment history: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch payment history: {str(e)}"
+        )
+
+
+@app.get("/api/dashboard/summary")
+async def get_dashboard_summary(user_address: str = Depends(get_current_user)):
+    """
+    Get dashboard summary with all active services and balances
+    
+    Returns combined data for dashboard display
+    """
+    try:
+        # Get wallet balance
+        from web3 import Web3
+        rpc_url = os.getenv("CRONOS_RPC_URL", "https://evm-t3.cronos.org")
+        w3 = Web3(Web3.HTTPProvider(rpc_url))
+        balance_wei = w3.eth.get_balance(user_address)
+        balance_cro = float(w3.from_wei(balance_wei, 'ether'))
+        
+        # Get active monitoring tasks
+        from backend.monitoring_service import get_monitoring_service
+        monitoring_svc = get_monitoring_service()
+        active_monitors = []
+        if monitoring_svc:
+            tasks = monitoring_svc.get_user_tasks(user_address)
+            active_monitors = [t.to_dict() for t in tasks if t.status == "active"]
+        
+        # Get active conditional purchases
+        from backend.conditional_purchase_service import get_conditional_purchase_service
+        conditional_purchase_svc = get_conditional_purchase_service()
+        active_purchases = []
+        if conditional_purchase_svc:
+            purchases = conditional_purchase_svc.get_user_purchases(user_address)
+            active_purchases = [p for p in purchases if p["status"] in ["active", "pending_payment"]]
+        
+        # Calculate costs
+        monitor_cost = sum(0.01 * t.get("cycles", 24) for t in active_monitors)
+        purchase_cost = sum(p.get("service_fee", 0) + p.get("execution_fee", 0) for p in active_purchases)
+        total_escrowed = sum(p.get("total_escrow", 0) for p in active_purchases if p["status"] == "active")
+        
+        return {
+            "wallet": {
+                "address": user_address,
+                "balance_cro": balance_cro,
+                "balance_usd": balance_cro * cro_price_usd  # Live CRO price
+            },
+            "active_services": {
+                "monitoring": {
+                    "count": len(active_monitors),
+                    "cost_cro": monitor_cost,
+                    "tasks": active_monitors[:5]  # Last 5
+                },
+                "conditional_purchases": {
+                    "count": len(active_purchases),
+                    "cost_cro": purchase_cost,
+                    "escrowed_cro": total_escrowed,
+                    "purchases": active_purchases[:5]  # Last 5
+                }
+            },
+            "totals": {
+                "monthly_cost_cro": monitor_cost + purchase_cost,
+                "monthly_cost_usd": (monitor_cost + purchase_cost) * 0.08,
+                "escrowed_cro": total_escrowed
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to get dashboard summary: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch dashboard summary: {str(e)}"
         )
 
 

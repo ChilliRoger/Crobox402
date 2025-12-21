@@ -310,6 +310,7 @@ function updateConnectionStatus(status) {
 function updateConnectionUI() {
   const connectBtn = document.getElementById('connect-wallet-btn');
   const disconnectBtn = document.getElementById('disconnect-wallet-btn');
+  const dashboardBtn = document.getElementById('dashboard-btn');
   const addressDisplay = document.getElementById('wallet-address');
   const premiumFeatures = document.querySelectorAll('.premium-feature');
   
@@ -317,6 +318,7 @@ function updateConnectionUI() {
     // Show connected state
     if (connectBtn) connectBtn.style.display = 'none';
     if (disconnectBtn) disconnectBtn.style.display = 'block';
+    if (dashboardBtn) dashboardBtn.style.display = 'block';
     
     if (addressDisplay) {
       const address = currentSession.address;
@@ -335,6 +337,7 @@ function updateConnectionUI() {
     // Show disconnected state
     if (connectBtn) connectBtn.style.display = 'block';
     if (disconnectBtn) disconnectBtn.style.display = 'none';
+    if (dashboardBtn) dashboardBtn.style.display = 'none';
     
     if (addressDisplay) {
       addressDisplay.style.display = 'none';
