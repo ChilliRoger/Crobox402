@@ -39,22 +39,33 @@
 
 **Crobox402** is an agentic finance platform built on Cronos EVM that combines AI-powered conversational agents with the HTTP 402 Payment Required protocol for autonomous asset trading. The platform enables users to query NFT and Real World Asset (RWA) markets using natural language, while AI agents execute multi-step workflows including risk assessment, batch transaction optimization, and on-chain settlements autonomously.
 
-Built for the Cronos x402 Paytech Hackathon, Crobox402 demonstrates production-grade agentic finance with 100% dynamic data integration from OpenSea API, Chainlink Price Feeds, and CoinGecko, eliminating all hardcoded values and placeholder data.
+Built for the Cronos x402 Paytech Hackathon, Crobox402 demonstrates production-grade agentic finance with **100% dynamic data integration** from OpenSea API, Chainlink Price Feeds, and CoinGecko, eliminating all hardcoded values and placeholder data. Features production-ready **RainbowKit wallet SDK integration** with automatic chain switching, session-based authentication, and environment-driven configuration.
 
 ### Why Crobox402?
 
 - **Autonomous Trading** - AI agents execute complex trading workflows without human intervention
 - **Natural Language Interface** - Query markets using conversational commands
-- **Real-Time Price Discovery** - 100% dynamic data from multiple live sources
+- **Real-Time Price Discovery** - 100% dynamic data from multiple live sources (NO hardcoded prices)
+- **Production-Ready Wallet Integration** - RainbowKit SDK with MetaMask, WalletConnect, Coinbase support
 - **Blockchain Verified** - On-chain payment verification and transaction tracking
 - **Risk-Managed Execution** - Conditional logic prevents high-risk trades
 - **Gas Optimized** - Batch processing reduces transaction costs
+- **Environment-Based Config** - All API URLs and settings dynamically configured via .env files
 
 ---
 
 ## Key Features
 
-### 1. Agentic Finance Workflows
+### 1. Production-Ready Wallet Integration
+**RainbowKit SDK Implementation:**
+- **One-Click Wallet Connection** - Support for MetaMask, WalletConnect, Coinbase Wallet, and more
+- **Automatic Chain Switching** - Seamlessly switch to Cronos Testnet (Chain ID 338) when wrong network detected
+- **Session Persistence** - AuthToken stored in localStorage for persistent authentication
+- **Real-Time Balance Display** - Live CRO balance shown in wallet button
+- **Environment-Based Configuration** - All API URLs dynamically configured via `.env` and `config.js`
+- **Smart Authentication Flow** - Sign message → Verify signature → Create 24-hour session
+
+### 2. Agentic Finance Workflows
 Crobox402 implements autonomous multi-step trading workflows:
 - **Batch Purchases** - Combine multiple asset acquisitions in a single transaction
 - **Risk Assessment** - Automated evaluation of trade risk scores before execution
@@ -63,7 +74,7 @@ Crobox402 implements autonomous multi-step trading workflows:
 - **Transaction Optimization** - Intelligent gas cost reduction through batching
 - **Autonomous Decision-Making** - Agents independently evaluate and execute trades
 
-### 2. x402 Payment Protocol Integration
+### 3. x402 Payment Protocol Integration
 HTTP 402 Payment Required implementation on Cronos:
 - Standards-compliant headers (WWW-Authenticate, X-Payment-ID, X-Payment-Address)
 - On-chain payment verification with blockchain queries
@@ -71,9 +82,10 @@ HTTP 402 Payment Required implementation on Cronos:
 - Crypto.com Wallet SDK integration for settlements
 - Support for CRO and USDC payment tokens
 - Real-time payment status updates
+- **Session-Based Authentication** - JWT tokens with signature verification
 
-### 3. 100% Dynamic Market Data
-All market data sourced from live APIs with zero placeholders:
+### 4. 100% Dynamic Market Data
+All market data sourced from live APIs with **zero placeholders** and **zero hardcoded values**:
 
 **NFT Floor Prices (OpenSea API v2)**
 ```
@@ -98,11 +110,16 @@ Art Market:        $5,253.76 (0.8x ETH correlation)
 ```
 BTC:   $88,033.18
 ETH:   $2,979.67
-CRO:   $0.093371
+CRO:   Live price from price_service (NO hardcoded $0.08!)
 USDT:  $0.9998
 ```
 
-### 4. Natural Language Processing
+### 5. Native Token Address Management
+- **NATIVE_TOKEN_ADDRESS Constant** - Replaces hardcoded zero address with configurable constant
+- **Environment-Driven Configuration** - All token addresses managed centrally
+- **No Mock Data** - 100% production-ready smart contract integration
+
+### 6. Natural Language Processing
 Powered by Groq AI Llama 3.3-70B for intelligent query understanding:
 - 90-95% intent classification accuracy
 - Multi-intent support (search, price check, alerts, purchases)
@@ -110,11 +127,11 @@ Powered by Groq AI Llama 3.3-70B for intelligent query understanding:
 - Context-aware conversation history
 - Confidence scoring for decision validation
 
-### 5. Smart Contract Infrastructure
+### 7. Smart Contract Infrastructure
 Production-deployed contracts on Cronos Testnet:
 - **RWA Registry** (0x79a906be...) - ERC-721 compatible tokenized asset registry
-- **Payment Gateway** (0x731ABAAAC...) - x402 payment intent management
-- **Batch Processor** (0x64d00504D...) - Gas-optimized multi-asset purchases
+- **Payment Gateway** (0x9944...) - x402 payment intent management
+- **Batch Processor** (0x9164...) - Gas-optimized multi-asset purchases
 - **Access Control** - Role-based permissions for secure operations
 - **Event Logging** - Complete transaction audit trails
 
@@ -126,22 +143,34 @@ Crobox402 follows a modular microservices architecture designed for scalability 
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                  Backend Server (FastAPI)                       │
+│              Frontend (React + Vite + RainbowKit)               │
+│  • Port 8003                                                    │
+│  • RainbowKit Wallet SDK (MetaMask, WalletConnect, etc.)       │
+│  • wagmi + viem Web3 Hooks                                     │
+│  • Automatic Chain Switching (useSwitchChain)                  │
+│  • Session-Based Authentication (localStorage + JWT)           │
+│  • Environment-Based Config (.env → config.js)                 │
+└────┬──────────────────────┬──────────────────────┬─────────────┘
+     │                      │                      │
+     ▼                      ▼                      ▼
+┌─────────────────────────────────────────────────────────────────┐
+│               Backend Server (FastAPI) - Port 8403              │
 │  • REST API Endpoints                                           │
 │  • WebSocket Real-time Updates                                  │
 │  • x402 Payment Protocol Handler                                │
-│  • Session Management                                           │
+│  • Session Management (24-hour JWT tokens)                      │
+│  • CORS Support for Frontend                                    │
 └────┬──────────────────────┬──────────────────────┬─────────────┘
      │                      │                      │
      ▼                      ▼                      ▼
 ┌─────────────────┐  ┌─────────────────┐  ┌────────────────────┐
 │ Conversational  │  │  Price Service  │  │  Cronos Verifier   │
-│     Agent       │  │                 │  │                    │
-│ • Groq NLP      │  │ • OpenSea API   │  │ • Web3.py          │
+│     Agent       │  │  (100% Dynamic) │  │                    │
+│ • Groq NLP      │  │ • OpenSea API   │  │ • web3.py          │
 │ • Intent        │  │ • Chainlink     │  │ • Smart Contracts  │
 │   Classification│  │ • CoinGecko     │  │ • Payment Gateway  │
 │ • Conversation  │  │ • Binance       │  │ • Batch Processor  │
-│   History       │  │                 │  │                    │
+│   History       │  │ • Live CRO Price│  │ • Signature Verify │
 └─────────────────┘  └─────────────────┘  └────────────────────┘
          │                    │                      │
          ▼                    ▼                      ▼
@@ -153,7 +182,7 @@ Crobox402 follows a modular microservices architecture designed for scalability 
 │  • CoinGecko API (Crypto & Token Prices)                      │
 │  • Binance API (Cryptocurrency Prices)                        │
 │  • US Treasury API (Bond Rates)                               │
-│  • Cronos RPC (Blockchain Queries)                            │
+│  • Cronos RPC (Blockchain Queries - Chain ID 338)             │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -161,109 +190,191 @@ Crobox402 follows a modular microservices architecture designed for scalability 
 
 | Component | Technology | Responsibility |
 |-----------|-----------|----------------|
-| **Backend Server** | FastAPI, Python 3.12 | REST API, WebSocket, x402 protocol handling |
+| **Backend Server** | FastAPI, Python 3.12 | REST API, WebSocket, x402 protocol handling, session management |
+| **Frontend Application** | React 18.3.1, Vite 5.4.21 | User interface, RainbowKit wallet connection, chat interface |
+| **Wallet Integration** | RainbowKit 2.1.0, wagmi 2.5.0, viem 2.7.0 | Web3 wallet connection, transaction signing, chain switching |
+| **Configuration System** | .env files, config.js | Environment-based API URLs, chain IDs, RPC endpoints |
 | **Conversational Agent** | Groq AI, Custom NLP | Intent classification, conversation management |
-| **Price Service** | aiohttp, asyncio | Multi-source price aggregation and caching |
+| **Price Service** | aiohttp, asyncio | Multi-source price aggregation and caching (100% dynamic) |
 | **Cronos Verifier** | web3.py, eth-account | Smart contract interaction, payment verification |
 | **Smart Contracts** | Solidity, Hardhat | RWA registry, payment gateway, batch processing |
-| **Frontend** | HTML/CSS/JavaScript | User interface, wallet connection |
+| **Session Manager** | JWT, eth-account | Authentication, signature verification, session lifecycle |
 
 ---
 
 ## Workflow Diagram
 
-### Complete Trading Flow
+### Complete Authentication & Trading Flow
 
 ```mermaid
 sequenceDiagram
     participant U as User
-    participant C as Chat Interface
-    participant A as Conversational Agent
-    participant P as Price Service
-    participant B as Cronos Blockchain
-    participant G as Payment Gateway
+    participant W as RainbowKit Wallet
+    participant F as Frontend (React)
+    participant B as Backend (FastAPI)
+    participant S as Session Manager
+    participant BC as Cronos Blockchain
     
-    Note over U,G: Price Discovery Phase
-    U->>C: "Show me cheap NFTs under $5000"
-    C->>A: Process message
-    A->>A: Classify intent (search_nft)
-    A->>A: Extract entities (max_price: 5000)
-    A->>P: Get NFT floor prices
+    Note over U,BC: Wallet Connection Phase
+    U->>W: Click "Connect Wallet"
+    W->>U: Display wallet options (MetaMask, WalletConnect, etc.)
+    U->>W: Select wallet & approve
+    W->>F: Return address & chain ID
+    
+    alt Wrong Chain (not 338)
+        F->>F: Detect chain mismatch
+        F->>W: Auto-trigger useSwitchChain
+        W->>U: Prompt chain switch to Cronos Testnet
+        U->>W: Approve chain switch
+        W->>F: Confirm Chain ID 338
+    end
+    
+    Note over U,BC: Authentication Phase
+    F->>F: Generate authentication message
+    F->>W: Request signature (signMessage)
+    W->>U: Display MetaMask signature popup
+    U->>W: Sign message
+    W->>F: Return signature
+    F->>B: POST /api/session (address, message, signature, timestamp)
+    B->>S: Verify signature with eth-account
+    
+    alt Valid Signature
+        S->>S: Recover signer address
+        S->>S: Compare with provided address
+        S->>S: Create JWT session token (24h expiry)
+        S-->>B: Return session details
+        B-->>F: 200 OK {session_token, address, expires_at}
+        F->>F: setAuthToken(session_token)
+        F->>F: localStorage.setItem('authToken', token)
+        F-->>U: Show ChatInterface
+    else Invalid Signature
+        S-->>B: Signature verification failed
+        B-->>F: 401 Unauthorized
+        F-->>U: Show error & retry
+    end
+    
+    Note over U,BC: Price Discovery Phase
+    U->>F: "Show me cheap NFTs under $5000"
+    F->>B: POST /api/chat (with Bearer token)
+    B->>B: Classify intent (search_nft)
+    B->>B: Extract entities (max_price: 5000)
+    B->>B: Query price_service (100% dynamic)
     
     par Parallel API Calls
-        P->>P: Query OpenSea API (BAYC, AZUKI, MAYC, DOODLES, MOONBIRDS)
-        P->>P: Convert ETH to USD
-        P->>P: Apply cache (60s TTL)
+        B->>B: OpenSea API (BAYC, AZUKI, MAYC, DOODLES, MOONBIRDS)
+        B->>B: Convert ETH to USD (live rates)
+        B->>B: Apply cache (60s TTL)
     end
     
-    P-->>A: Return matching assets (DOODLES $1,298, AZUKI $2,088)
-    A-->>C: Display results with live prices
-    C-->>U: Show matching NFTs
+    B-->>F: Return matching assets (DOODLES $1,298, AZUKI $2,088)
+    F-->>U: Display results with live prices
     
-    Note over U,G: Purchase Phase
-    U->>C: "Buy DOODLES"
-    C->>A: Process purchase intent
-    A->>A: Validate asset availability
-    A->>A: Calculate risk score
+    Note over U,BC: Purchase Phase
+    U->>F: "Buy DOODLES"
+    F->>B: POST /api/chat (purchase intent)
+    B->>B: Validate asset availability
+    B->>B: Calculate risk score
     
     alt Risk Score < Threshold
-        A->>G: Create payment intent
-        G->>B: Register intent on-chain
-        B-->>G: Return transaction hash
-        G-->>A: Return payment details (address, amount, intent_id)
-        A-->>C: Request payment (x402)
-        C->>U: Display payment request
-        U->>B: Execute payment transaction
-        B->>G: Verify payment
-        G->>B: Execute asset transfer
-        B->>G: Emit purchase event
-        G-->>A: Confirm completion
-        A-->>C: Purchase successful
+        B->>BC: Create payment intent on-chain
+        BC-->>B: Transaction hash
+        B-->>F: Payment request (x402)
+        F->>W: Request transaction
+        W->>U: Display MetaMask transaction popup
+        U->>W: Approve transaction
+        W->>BC: Execute payment transaction
+        BC->>BC: Verify payment
+        BC->>BC: Execute asset transfer
+        BC-->>B: Emit purchase event
+        B-->>F: Purchase successful
     else Risk Score >= Threshold
-        A-->>C: Purchase rejected (risk too high)
+        B-->>F: Purchase rejected (risk too high)
     end
     
-    C-->>U: Display transaction result
+    F-->>U: Display transaction result
 ```
 
 ### Key Workflow Steps
 
-1. **Intent Classification**
-   - User submits natural language query
+1. **Wallet Connection**
+   - User clicks "Connect Wallet" button
+   - RainbowKit displays wallet options (MetaMask, WalletConnect, Coinbase Wallet, etc.)
+   - User selects wallet and approves connection
+   - Frontend receives wallet address and current chain ID
+
+2. **Automatic Chain Switching**
+   - `useAccount` hook detects connected chain ID
+   - `useEffect` compares chain ID with expected 338 (Cronos Testnet)
+   - If mismatch detected, `useSwitchChain` triggers automatic switch
+   - User approves chain switch in wallet
+   - Frontend confirms connection to Cronos Testnet
+
+3. **Authentication & Session Creation**
+   - Frontend generates authentication message with timestamp
+   - `useSignMessage` hook requests signature from wallet
+   - User signs message in MetaMask/wallet popup
+   - Frontend sends address, message, signature to `/api/session`
+   - Backend verifies signature using `eth-account.recover_message`
+   - Session Manager creates JWT token (24-hour expiry)
+   - Frontend stores token in state + localStorage
+   - `isAuthenticating` guard prevents duplicate requests
+
+4. **Session Persistence**
+   - On page load, authToken initialized from localStorage
+   - If valid token exists, user stays authenticated
+   - No re-authentication required until token expires
+   - Token cleared on logout or signature verification failure
+
+5. **Intent Classification**
+   - User submits natural language query via ChatInterface
    - Groq AI Llama 3.3-70B classifies intent with 90-95% accuracy
    - Entities extracted (asset type, price range, conditions)
    - Conversation context maintained for multi-turn interactions
 
-2. **Price Discovery**
+6. **Price Discovery (100% Dynamic)**
    - Price Service queries multiple data sources in parallel
    - OpenSea API for NFT floor prices (5 major collections)
    - Chainlink + CoinGecko for RWA commodities
    - Binance + CoinGecko for cryptocurrency prices
+   - **Live CRO price** from price_service (NO hardcoded $0.08)
    - Results cached for 60 seconds to reduce API calls
 
-3. **Risk Assessment**
+7. **Risk Assessment**
    - Agent calculates risk score based on price volatility, liquidity, and market conditions
    - Conditional logic prevents high-risk trades from executing
    - Risk thresholds configurable per asset class
 
-4. **Payment Execution**
+8. **Payment Execution**
    - Payment Gateway creates on-chain payment intent
-   - User signs transaction with wallet (Crypto.com Wallet SDK compatible)
+   - User signs transaction with wallet
    - Blockchain verification confirms payment received
    - Asset transfer executed atomically
    - Transaction logged on-chain for audit trail
 
 ---
 
+---
+
 ## Technology Stack
 
+### Frontend
+- **React 18.3.1** - Modern UI library with hooks
+- **Vite 5.4.21** - Next-generation frontend tooling (running on port 8003)
+- **RainbowKit 2.1.0** - Production-ready wallet connection SDK
+- **wagmi 2.5.0** - React hooks for Ethereum
+- **viem 2.7.0** - TypeScript-first Ethereum library
+- **Environment-based Configuration** - `.env` + `config.js` centralized settings
+- **Dynamic API Integration** - All endpoints use `VITE_API_BASE_URL` from environment
+
 ### Backend
-- **FastAPI** - High-performance async web framework
+- **FastAPI** - High-performance async web framework (running on port 8403)
 - **Python 3.12** - Modern Python runtime
 - **web3.py** - Ethereum blockchain interaction library
 - **aiohttp** - Async HTTP client for API calls
 - **asyncio** - Concurrent task execution
 - **Loguru** - Structured logging
+- **Session Management** - JWT-based authentication with 24-hour expiry
+- **CORS Support** - Cross-origin resource sharing for frontend
 
 ### AI & NLP
 - **Groq AI** - Llama 3.3-70B language model
@@ -275,20 +386,24 @@ sequenceDiagram
 - **Solidity** - Smart contract programming language
 - **Hardhat** - Contract development and deployment framework
 - **OpenZeppelin** - Audited contract libraries
+- **RainbowKit Wallet SDK** - getDefaultConfig for wallet connections
+- **Automatic Chain Switching** - useSwitchChain hook for seamless network changes
 
-### Data Sources
+### Data Sources (100% Dynamic)
 - **OpenSea API v2** - NFT floor prices and collection stats
 - **Chainlink Price Feeds** - Decentralized commodity oracles
 - **CoinGecko API** - Cryptocurrency and token prices (FREE tier)
 - **Binance API** - Real-time crypto market data (FREE tier)
 - **US Treasury API** - Government bond interest rates
 - **Propy Market API** - Real estate tokenization indicators
+- **Dynamic CRO Pricing** - Live price from price_service (no hardcoded values)
 
 ### Development Tools
 - **Git** - Version control
 - **pytest** - Testing framework
 - **Black** - Code formatting
 - **mypy** - Static type checking
+- **ES6+ JavaScript** - Modern JavaScript features
 
 ---
 
@@ -308,17 +423,27 @@ Ensure you have the following installed:
 1. **Clone the repository**
 ```bash
 git clone https://github.com/ChilliRoger/Crobox402.git
-cd Crobox402/crobox402-agents-main
+cd Crobox402
 ```
 
 2. **Install Python dependencies**
 ```bash
+cd crobox402-agents-main
 pip install -r requirements.txt
 ```
 
-3. **Configure environment variables**
-Create a `.env` file in the root directory:
+3. **Install Frontend dependencies**
+```bash
+cd frontend
+npm install
+```
+
+4. **Configure Backend environment variables**
+Create a `.env` file in the `crobox402-agents-main` directory:
 ```env
+# ⚠️ SECURITY WARNING: NEVER commit private keys to version control
+# This is for TESTNET ONLY - Use secure key management for production
+
 # Groq AI API Key
 GROQ_API_KEY=your_groq_api_key_here
 
@@ -328,13 +453,31 @@ OPENSEA_API_KEY=your_opensea_api_key_here
 # Cronos RPC Endpoint
 CRONOS_RPC_URL=https://evm-t3.cronos.org
 
+# Testnet Private Key (for contract deployment only)
+PRIVATE_KEY=your_testnet_private_key_here
+
 # Contract Addresses (already deployed on testnet)
-PAYMENT_GATEWAY_ADDRESS=0x731ABAAAC160CFDD3554821F1cbBd192B1faef29
-BATCH_PROCESSOR_ADDRESS=0x64d00504D9dbd48dD8d46D680ecB5eB7afd71aB3
+PAYMENT_GATEWAY_ADDRESS=0x9944...
+BATCH_PROCESSOR_ADDRESS=0x9164...
 RWA_REGISTRY_ADDRESS=0x79a906be49be99567fdd4c2e63d6d0f6cc7e2cc9
 ```
 
-4. **Verify installation**
+5. **Configure Frontend environment variables**
+Create a `.env` file in the `frontend` directory:
+```env
+# API Backend URL
+VITE_API_BASE_URL=http://localhost:8403
+
+# Cronos Testnet Configuration
+VITE_CHAIN_ID=338
+VITE_CHAIN_NAME=Cronos Testnet
+VITE_RPC_URL=https://evm-t3.cronos.org
+
+# WalletConnect Project ID (optional - has fallback)
+VITE_WALLETCONNECT_PROJECT_ID=your_project_id_or_leave_empty
+```
+
+6. **Verify installation**
 ```bash
 python test_dynamic_analysis.py
 ```
@@ -349,15 +492,28 @@ PLATFORM IS 100% DYNAMIC - ZERO PLACEHOLDERS!
 
 1. **Start the backend server**
 ```bash
-python backend/server.py
+cd crobox402-agents-main
+python backend/x402_server.py
 ```
 
 The server will start on `http://localhost:8403`
 
-2. **Access the web interface**
-Open your browser and navigate to `http://localhost:8403`
+2. **Start the frontend development server**
+Open a new terminal:
+```bash
+cd frontend
+npm run dev
+```
 
-3. **Test the chat interface**
+The frontend will start on `http://localhost:8003`
+
+3. **Connect your wallet**
+- Click the "Connect Wallet" button in the top right
+- Select your wallet (MetaMask, WalletConnect, Coinbase Wallet, etc.)
+- **Automatic chain switching**: If you're on the wrong network, the app will automatically prompt you to switch to Cronos Testnet (Chain ID 338)
+- Sign the authentication message to create your 24-hour session
+
+4. **Test the chat interface**
 Try these example queries:
 ```
 "What's the BTC price?"
@@ -365,6 +521,20 @@ Try these example queries:
 "Show me tokenized real estate"
 "Alert me when CRO drops below $0.10"
 ```
+
+### Configuration Files
+
+The project uses centralized configuration for maximum flexibility:
+
+**Backend Configuration:**
+- `.env` - Environment variables for API keys and contract addresses
+- `backend/x402_server.py` - Server configuration (ports, CORS, logging)
+- `NATIVE_TOKEN_ADDRESS` constant for zero address management
+
+**Frontend Configuration:**
+- `frontend/.env` - Vite environment variables (API URL, Chain ID, RPC URL)
+- `frontend/src/config.js` - Centralized config exports with dev logging
+- All components import from `config.js` (no hardcoded URLs)
 
 ### Smart Contract Deployment
 
@@ -389,7 +559,45 @@ npx hardhat run scripts/deploy.js --network cronosTestnet
 ```
 
 5. **Update contract addresses**
-Edit `backend/cronos_verifier.py` with new contract addresses
+- Edit `backend/.env` with new contract addresses
+- Backend uses `PAYMENT_GATEWAY_ADDRESS`, `BATCH_PROCESSOR_ADDRESS`, `RWA_REGISTRY_ADDRESS`
+- No hardcoded addresses in code - all loaded from environment variables
+
+---
+
+## Recent Updates & Improvements
+
+### ✅ Completed Fixes (December 2025)
+1. **Eliminated All Hardcoded Values**
+   - Replaced hardcoded CRO price ($0.08) with live price_service API calls
+   - Removed all hardcoded localhost URLs from frontend components
+   - Added NATIVE_TOKEN_ADDRESS constant (no more hardcoded zero address)
+   - Created centralized configuration system
+
+2. **Implemented Production-Ready RainbowKit SDK**
+   - Proper `getDefaultConfig` implementation
+   - Support for multiple wallet providers (MetaMask, WalletConnect, Coinbase, etc.)
+   - Automatic chain switching with `useSwitchChain` hook
+   - Fixed HTML entry point for Vite (renamed index-rainbow.html → index.html)
+
+3. **Environment-Based Configuration System**
+   - Frontend `.env` with `VITE_API_BASE_URL`, `VITE_CHAIN_ID`, `VITE_RPC_URL`
+   - Frontend `config.js` exports all environment settings
+   - All components use centralized config (App.jsx, Dashboard.jsx, ChatInterface.jsx)
+   - Development mode logging with `logConfig()`
+
+4. **Enhanced Authentication & Session Management**
+   - Session-based authentication with JWT tokens (24-hour expiry)
+   - Signature verification using eth-account
+   - localStorage persistence for seamless reconnection
+   - `isAuthenticating` guard flag prevents duplicate requests
+   - Automatic session restoration on page refresh
+
+5. **Smart Chain Management**
+   - Automatic detection of wrong network (displays chain ID mismatch warning)
+   - One-click chain switching to Cronos Testnet (Chain ID 338)
+   - Real-time balance display in wallet button
+   - Proper cleanup on wallet disconnect
 
 ---
 
@@ -498,9 +706,11 @@ Response:
 
 | Contract | Address | Purpose |
 |----------|---------|---------|
-| **Payment Gateway** | `0x731ABAAAC160CFDD3554821F1cbBd192B1faef29` | x402 payment intent management |
-| **Batch Processor** | `0x64d00504D9dbd48dD8d46D680ecB5eB7afd71aB3` | Gas-optimized batch purchases |
+| **Payment Gateway** | `0x9944...` | x402 payment intent management |
+| **Batch Processor** | `0x9164...` | Gas-optimized batch purchases |
 | **RWA Registry** | `0x79a906be49be99567fdd4c2e63d6d0f6cc7e2cc9` | Tokenized asset registry |
+
+**Note:** Contract addresses are configured via environment variables in `.env` file, not hardcoded in source code.
 
 ### Payment Gateway Contract
 
@@ -641,10 +851,19 @@ Connection: `ws://localhost:8403/ws`
 - [x] CoinGecko & Binance integration (crypto prices)
 - [x] Smart contracts deployment (Cronos Testnet)
 - [x] x402 Payment Protocol implementation
-- [x] 100% dynamic data coverage (zero placeholders)
+- [x] **100% dynamic data coverage (ZERO placeholders)**
+- [x] **100% dynamic CRO pricing (eliminated hardcoded $0.08)**
 - [x] Conversational chat interface
 - [x] Batch transaction processing
 - [x] Real-time price caching
+- [x] **Production-ready RainbowKit SDK integration**
+- [x] **Environment-based configuration system (frontend + backend)**
+- [x] **Automatic chain switching (Cronos Testnet detection)**
+- [x] **Session-based authentication with JWT (24-hour expiry)**
+- [x] **Signature verification with eth-account**
+- [x] **localStorage session persistence**
+- [x] **NATIVE_TOKEN_ADDRESS constant management**
+- [x] **Centralized config.js for all API endpoints**
 
 ### Q2 2025
 - [ ] Mainnet deployment (Cronos Mainnet)
