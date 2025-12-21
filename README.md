@@ -748,6 +748,318 @@ ERC-721 compatible tokenized asset registry:
 
 ---
 
+## Wallet Integration
+
+### MetaMask Flow
+
+Crobox402 uses **RainbowKit SDK** for production-ready wallet integration with support for multiple providers:
+
+#### Supported Wallets
+- 🦊 **MetaMask** - Browser extension and mobile app
+- 🌈 **Rainbow** - Mobile-first Ethereum wallet
+- 💼 **Coinbase Wallet** - Coinbase's non-custodial wallet
+- 🔗 **WalletConnect** - Connect any WalletConnect-compatible wallet
+- 🏦 **Trust Wallet** - Multi-chain mobile wallet
+- And more...
+
+#### Connection Flow
+
+1. **User Initiates Connection**
+   ```
+   User clicks "Connect Wallet" button
+   → RainbowKit modal appears with wallet options
+   → User selects preferred wallet
+   → Wallet prompts for approval
+   ```
+
+2. **Automatic Chain Switching**
+   ```javascript
+   // Automatically detect wrong chain and prompt switch
+   useEffect(() => {
+     if (isConnected && chain && chain.id !== 338) {
+       console.log(`⚠️ Wrong chain: ${chain.id}, switching to Cronos Testnet...`);
+       switchChain({ chainId: 338 });
+     }
+   }, [isConnected, chain, switchChain]);
+   ```
+
+3. **Authentication Signature**
+   ```
+   Frontend generates authentication message:
+   "Crobox402 Login - 1703167200000
+    
+    Address: 0xYourAddress
+    Chain: Cronos Testnet (338)
+    
+    Sign this message to authenticate.
+    No gas fees will be charged."
+   
+   → User signs message in wallet
+   → Backend verifies signature with eth-account
+   → 24-hour session token created
+   → Token stored in state (reconnect each visit for security)
+   ```
+
+4. **Session Management**
+   ```javascript
+   // No localStorage persistence - reconnect each visit
+   const [authToken, setAuthToken] = useState(null);
+   
+   // Auto-authenticate on wallet connect
+   useEffect(() => {
+     if (isConnected && address && !authToken && chain?.id === 338) {
+       authenticateWallet();
+     }
+   }, [isConnected, address, chain]);
+   ```
+
+#### Key Features
+- ✅ One-click wallet connection
+- ✅ Automatic chain switching to Cronos Testnet (338)
+- ✅ Session-based authentication (no wallet signature spam)
+- ✅ Real-time balance display
+- ✅ Clean disconnect handling
+- ✅ Mobile-responsive wallet modal
+
+### Configuration
+
+**Frontend Environment Variables** (`frontend/.env`):
+```bash
+VITE_API_BASE_URL=http://localhost:8403
+VITE_WALLETCONNECT_PROJECT_ID=a01e311878c1b2c9b9f0f6f3e6b5c4d3
+VITE_CHAIN_ID=338
+VITE_RPC_URL=https://evm-t3.cronos.org
+```
+
+**RainbowKit Configuration** (`frontend/src/App.jsx`):
+```javascript
+const config = getDefaultConfig({
+  appName: 'Crobox402',
+  projectId: WALLETCONNECT_PROJECT_ID,
+  chains: [cronosTestnet],
+  ssr: false,
+});
+```
+
+---
+
+## Purchase Examples
+
+### Natural Language Purchase Commands
+
+Crobox402 supports intuitive natural language commands for NFT and RWA purchases:
+
+#### Example 1: Buy Specific NFT
+```
+User: "buy me lazy ape nft #123"
+
+→ AI detects buy_specific_nft intent
+→ Validates NFT availability on OpenSea
+→ Creates x402 purchase intent via PaymentGateway
+→ Returns EIP-712 typed data for MetaMask signing
+→ User signs transaction
+→ NFT transferred to user's wallet
+```
+
+**Response:**
+```
+🎨 Ready to Purchase
+
+NFT: Lazy Ape Yacht Club #123
+Price: 7.5000 tCRO (≈$1,500.00)
+Micro-fee: 0.01 tCRO (AI processing)
+Total Cost: 7.5100 tCRO
+
+💳 Next Steps:
+1. Review the transaction details
+2. Sign with MetaMask (EIP-712 signature)
+3. Confirm payment transaction
+4. NFT will be transferred to your wallet
+
+🔐 Secure x402 Payment Protocol
+Intent ID: `99f33ae7da1c42e2...`
+```
+
+#### Example 2: Conditional Purchase
+```
+User: "buy doodles if floor drops below $1200"
+
+→ AI detects conditional_buy intent
+→ Creates 7-day monitoring task (checks every 5 minutes)
+→ Charges 0.35 tCRO monitoring fee + 0.02 tCRO execution fee
+→ Auto-executes purchase when floor price < $1200
+```
+
+**Response:**
+```
+🎯 Conditional Purchase Setup
+
+Asset: doodles-official NFT
+Condition: Floor price below $1,200
+Current Floor: $1,298
+Potential Savings: 7.5% if condition triggers
+
+Costs:
+• Monitoring (7 days): 0.350 CRO
+• Execution fee: 0.020 CRO
+• Max purchase amount: $1,200
+• Estimated Total: $1,200.37
+
+⚠️ Risk Notice:
+• Purchase executes automatically when condition met
+• Funds will be escrowed until execution or expiry
+• Monitor active for 7 days
+
+💳 Payment required to activate (x402 micro-payment)
+```
+
+#### Example 3: Price Check Before Buy
+```
+User: "what's the floor price of BAYC?"
+
+→ AI detects check_price intent
+→ Queries OpenSea API for live floor price
+→ Returns current price + 24h change
+
+Response: "📊 BAYC floor price: $14,586.65 (4.8886 ETH) - LIVE OpenSea"
+```
+
+```
+User: "buy it if under $15k"
+
+→ AI remembers context (BAYC)
+→ Checks current price vs threshold
+→ Since $14,586 < $15,000, triggers buy flow
+→ Creates purchase intent
+```
+
+#### Example 4: Batch Purchase
+```
+User: "buy doodles #123, azuki #456, and mayc #789"
+
+→ AI detects multiple NFTs
+→ Creates batch purchase intent
+→ Estimates gas savings (single transaction vs 3 separate)
+→ Shows total cost breakdown
+
+Response:
+"🛒 Batch Purchase (3 NFTs)
+ • Doodles #123: 1.2 tCRO
+ • Azuki #456: 2.1 tCRO  
+ • MAYC #789: 2.0 tCRO
+ Total: 5.3 tCRO
+ Gas savings: ~40% (batch vs individual)"
+```
+
+### x402 Protocol Details
+
+#### What is x402?
+
+The **x402 Payment Required** protocol extends HTTP status codes to enable blockchain-based micro-payments for AI services. It's designed for scenarios where:
+- AI processing requires small fees (0.01-0.1 tCRO)
+- Traditional payment gateways are too expensive
+- Instant settlement is required
+- No middleman/custody is needed
+
+#### How It Works
+
+1. **Client Request**
+   ```bash
+   POST /api/purchase/create-intent
+   Authorization: Bearer <session_token>
+   Content-Type: application/json
+   
+   {
+     "collection_slug": "lazy-ape-yacht-club",
+     "token_id": 123,
+     "user_address": "0xYourAddress"
+   }
+   ```
+
+2. **Server Returns 402**
+   ```bash
+   HTTP/1.1 402 Payment Required
+   WWW-Authenticate: x402 payment-required 99f33ae7da1c42e2...
+   X-Payment-ID: 99f33ae7da1c42e2...
+   X-Payment-Amount: 7.51
+   X-Payment-Currency: tCRO
+   X-Payment-Chain: cronos-testnet
+   Content-Type: application/json
+   
+   {
+     "response": "🎨 Ready to Purchase...",
+     "metadata": {
+       "intent_id": "99f33ae7da1c42e2...",
+       "eip712_data": { /* EIP-712 typed data */ },
+       "payment_gateway_address": "0x9944...",
+       "total_cost_tCRO": 7.51
+     }
+   }
+   ```
+
+3. **Client Signs EIP-712 Data**
+   ```javascript
+   // Frontend (MetaMask)
+   const signature = await walletClient.signTypedData({
+     domain: eip712_data.domain,
+     types: eip712_data.types,
+     primaryType: 'PurchaseIntent',
+     message: eip712_data.message,
+   });
+   ```
+
+4. **Client Sends Transaction**
+   ```javascript
+   // Call PaymentGateway contract
+   const hash = await walletClient.sendTransaction({
+     to: payment_gateway_address,
+     value: parseEther("7.51"),
+     data: encodeFunctionData({
+       abi: PaymentGatewayABI,
+       functionName: 'executePurchase',
+       args: [intentId]
+     })
+   });
+   ```
+
+5. **Backend Verifies & Executes**
+   ```bash
+   POST /api/purchase/execute
+   Authorization: Bearer <session_token>
+   Content-Type: application/json
+   
+   {
+     "intent_id": "99f33ae7da1c42e2...",
+     "tx_hash": "0xTransactionHash..."
+   }
+   ```
+   
+   Backend:
+   - Waits for transaction confirmation
+   - Queries contract: `purchaseIntents(intentId)`
+   - Verifies payment received
+   - Mints/transfers NFT to user
+   - Returns success response
+
+#### x402 Headers Reference
+
+| Header | Description | Example |
+|--------|-------------|---------|
+| `WWW-Authenticate` | Payment protocol identifier | `x402 payment-required {intentId}` |
+| `X-Payment-ID` | Unique intent identifier | `99f33ae7da1c42e2...` |
+| `X-Payment-Amount` | Required payment amount | `7.51` |
+| `X-Payment-Currency` | Payment token symbol | `tCRO` |
+| `X-Payment-Chain` | Blockchain network | `cronos-testnet` |
+| `X-Payment-Address` | Contract address | `0x9944006fE826...` |
+
+#### Links & Resources
+- 📘 [x402 Protocol Specification](https://github.com/crypto-com/x402-protocol)
+- 📋 [EIP-712 Typed Data Standard](https://eips.ethereum.org/EIPS/eip-712)
+- 🔗 [Crobox402 Purchase Flow Diagram](docs/purchase_flow.md)
+- 🎥 [Demo Video: Complete Purchase Flow](docs/demo_script.md)
+
+---
+
 ## Use Cases
 
 ### Institutional Finance

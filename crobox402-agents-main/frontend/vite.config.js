@@ -5,12 +5,14 @@ export default defineConfig({
   plugins: [react()],
   root: '.',
   server: {
-    port: 8000,
+    port: 3000,
     open: true,
     proxy: {
       '/api': {
         target: 'http://localhost:8403',
-        changeOrigin: true
+        changeOrigin: true,
+        secure: false,
+        rewrite: (path) => path,
       }
     }
   },
