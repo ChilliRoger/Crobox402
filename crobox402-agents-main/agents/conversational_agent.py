@@ -11,6 +11,8 @@ from typing import Dict, List, Optional, Any
 from dataclasses import dataclass
 from datetime import datetime
 import asyncio
+import aiohttp
+from web3 import Web3
 
 # Add parent directory to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -22,6 +24,16 @@ try:
 except ImportError:
     DYNAMIC_SERVICES_AVAILABLE = False
     print("⚠️ Dynamic services not available, using fallback mode")
+
+# Import new API clients
+try:
+    from agents.opensea_client import get_opensea_client
+    from agents.coingecko_client import get_coingecko_client
+    from agents.x402_purchase_service import get_purchase_service
+    EXTERNAL_APIS_AVAILABLE = True
+except ImportError:
+    EXTERNAL_APIS_AVAILABLE = False
+    print("⚠️ External API clients not available")
 
 
 @dataclass
@@ -77,6 +89,10 @@ class IntentClassifier:
             r"(show|find|get|search|list).*rwa",
             r"(real world asset|tokenized|real estate|gold|oil|bond)",
             r"rwa.*under.*\$?(\d+)",
+        ],
+        "buy_specific_nft": [
+            r"(buy|purchase)\s+(me\s+)?.*nft\s*#?\d+",  # "buy me lazy ape nft #123"
+            r"(buy|purchase)\s+(me\s+)?(lazy ape|bored ape|bayc|mayc|azuki|doodles)\s*#?\d+",  # "buy lazy ape #123"
         ],
         "buy": [
             r"(buy|purchase|get).*this",
@@ -134,11 +150,27 @@ class IntentClassifier:
         elif any(word in query for word in ["rwa", "real world", "tokenized", "real estate", "gold", "oil"]):
             entities["asset_type"] = "rwa"
         
+        # Extract token ID for specific NFT purchases
+        token_id_match = re.search(r'#?(\d+)', query)
+        if token_id_match and ("buy" in query or "purchase" in query):
+            entities["token_id"] = token_id_match.group(1)
+        
         # Extract collection names
-        if "bayc" in query or "bored ape" in query:
-            entities["collection"] = "BAYC"
+        if "lazy ape" in query or "lazy apes" in query:
+            entities["collection"] = "lazy-ape-yacht-club"
+            entities["collection_name"] = "Lazy Ape Yacht Club"
+        elif "bayc" in query or "bored ape" in query:
+            entities["collection"] = "boredapeyachtclub"
+            entities["collection_name"] = "Bored Ape Yacht Club"
         elif "mayc" in query or "mutant" in query:
-            entities["collection"] = "MAYC"
+            entities["collection"] = "mutant-ape-yacht-club"
+            entities["collection_name"] = "Mutant Ape Yacht Club"
+        elif "azuki" in query:
+            entities["collection"] = "azuki"
+            entities["collection_name"] = "Azuki"
+        elif "doodles" in query:
+            entities["collection"] = "doodles-official"
+            entities["collection_name"] = "Doodles"
         
         # Extract condition (for alerts)
         condition_match = re.search(r'(below|under|drops|above|exceeds)\s*\$?(\d+(?:\.\d+)?)', query)
@@ -175,8 +207,28 @@ class ConversationalAgent:
             self.price_service = None
             print("⚠️ Conversational Agent initialized in fallback mode")
         
+        # Initialize external API clients
+        if EXTERNAL_APIS_AVAILABLE:
+            self.opensea_client = get_opensea_client()
+            self.coingecko_client = get_coingecko_client()
+            self.purchase_service = get_purchase_service()
+            print("✅ External APIs initialized (OpenSea + CoinGecko + Purchase Service)")
+        else:
+            self.opensea_client = None
+            self.coingecko_client = None
+            self.purchase_service = None
+        
+        # Web3 for wallet balance checks
+        cronos_rpc = os.getenv("CRONOS_RPC_URL", "https://evm-t3.cronos.org")
+        self.w3 = Web3(Web3.HTTPProvider(cronos_rpc))
+        
     async def process_message(self, message: str, context: Optional[Dict] = None) -> AgentResponse:
         """Process user message and return structured response"""
+        
+        # Extract wallet address from context
+        wallet_address = None
+        if context:
+            wallet_address = context.get("wallet_address")
         
         # Use Groq for intent classification (or fallback to regex)
         if self.groq_service and self.groq_service.is_available():
@@ -192,11 +244,16 @@ class ConversationalAgent:
             # Fallback to regex classifier
             intent = self.classifier.classify(message)
         
+        # Add wallet address to entities for personalization
+        if wallet_address:
+            intent.entities["wallet_address"] = wallet_address
+        
         # Store in history
         self.conversation_history.append({
             "timestamp": datetime.now().isoformat(),
             "message": message,
-            "intent": intent.type
+            "intent": intent.type,
+            "wallet_address": wallet_address
         })
         
         # Route to appropriate handler
@@ -210,6 +267,8 @@ class ConversationalAgent:
             return await self._handle_set_alert(intent)
         elif intent.type == "conditional_buy":
             return await self._handle_conditional_buy(intent)
+        elif intent.type == "buy_specific_nft":
+            return await self._handle_buy_specific_nft(intent, context)
         elif intent.type == "buy":
             return await self._handle_buy(intent)
         elif intent.type == "help":
@@ -218,7 +277,7 @@ class ConversationalAgent:
             return self._handle_unknown(intent)
     
     async def _handle_search_nft(self, intent: Intent) -> AgentResponse:
-        """Handle NFT search queries"""
+        """Handle NFT search queries with OpenSea API integration"""
         entities = intent.entities
         max_price = entities.get("max_price", 10000)
         collection = entities.get("collection")
@@ -230,59 +289,133 @@ class ConversationalAgent:
             response_text += f" in {collection} collection"
         response_text += "..."
         
-        # Get live floor prices from OpenSea
+        # Get wallet balance for personalization (if available from context)
+        wallet_balance = None
+        wallet_address = entities.get("wallet_address")
+        if wallet_address:
+            try:
+                balance_wei = self.w3.eth.get_balance(wallet_address)
+                wallet_balance = float(self.w3.from_wei(balance_wei, 'ether'))
+            except Exception as e:
+                print(f"Failed to get wallet balance: {e}")
+        
+        # Get live NFT data from OpenSea
         assets = []
-        if self.price_service:
-            # If specific collection requested
-            if collection:
-                price_data = await self.price_service.get_nft_floor_price(collection)
+        if self.opensea_client:
+            # Extract collection name from query for OpenSea slug
+            query_lower = intent.original_query.lower()
+            opensea_slug = None
+            
+            # Map common names to OpenSea slugs
+            collection_slugs = {
+                "lazy ape": "lazy-ape-yacht-club",
+                "lazy apes": "lazy-ape-yacht-club",
+                "bored ape": "boredapeyachtclub",
+                "bayc": "boredapeyachtclub",
+                "mutant": "mutant-ape-yacht-club",
+                "mayc": "mutant-ape-yacht-club",
+                "azuki": "azuki",
+                "doodles": "doodles-official",
+            }
+            
+            for keyword, slug in collection_slugs.items():
+                if keyword in query_lower:
+                    opensea_slug = slug
+                    break
+            
+            if opensea_slug:
+                # Get collection stats first
+                stats = await self.opensea_client.get_collection_stats(opensea_slug)
+                floor_price_eth = stats.get("floor_price", 0) if stats else 0
+                floor_price_usd = floor_price_eth * 2000  # Rough ETH->USD conversion
+                
+                # Check if floor price is within budget
+                if floor_price_usd <= max_price:
+                    # Fetch NFTs from collection
+                    nfts = await self.opensea_client.get_collection_nfts(opensea_slug, limit=10)
+                    
+                    for nft in nfts:
+                        asset_data = {
+                            "id": f"{opensea_slug}-{nft['token_id']}",
+                            "type": "nft",
+                            "name": nft["name"],
+                            "image": nft["image"],
+                            "floor_price": floor_price_usd,
+                            "floor_price_eth": floor_price_eth,
+                            "collection": opensea_slug,
+                            "token_id": nft["token_id"],
+                            "permalink": nft["permalink"],
+                            "source": "opensea_live"
+                        }
+                        
+                        # Add price if available
+                        if "price_usd" in nft:
+                            asset_data["price"] = nft["price_usd"]
+                            asset_data["price_eth"] = nft["price_eth"]
+                        
+                        assets.append(asset_data)
+                    
+                    # Add collection summary
+                    if stats:
+                        assets.insert(0, {
+                            "id": opensea_slug,
+                            "type": "nft_collection",
+                            "name": f"{opensea_slug.replace('-', ' ').title()} Collection",
+                            "floor_price": floor_price_usd,
+                            "floor_price_eth": floor_price_eth,
+                            "owners": stats.get("owners", 0),
+                            "total_supply": stats.get("total_supply", 0),
+                            "volume_24h": stats.get("volume_24h", 0),
+                            "source": "opensea_live"
+                        })
+        
+        # Fallback to existing price service if OpenSea not available
+        if not assets and self.price_service:
+            popular_collections = ['BAYC', 'MAYC', 'AZUKI', 'DOODLES', 'MOONBIRDS']
+            for col in popular_collections:
+                price_data = await self.price_service.get_nft_floor_price(col)
                 if price_data and price_data['price'] <= max_price:
                     assets.append({
-                        "id": collection,
+                        "id": col,
                         "type": "nft",
-                        "name": f"{collection} Collection",
+                        "name": f"{col} Collection",
                         "floor_price": price_data['price'],
                         "floor_price_eth": price_data.get('price_eth'),
                         "change_24h": price_data.get('change_24h', 0),
                         "num_owners": price_data.get('num_owners'),
+                        "image_url": price_data.get('image_url'),
+                        "opensea_url": price_data.get('opensea_url'),
                         "source": "opensea_live"
                     })
-            else:
-                # Search popular collections under max price
-                popular_collections = ['BAYC', 'MAYC', 'AZUKI', 'DOODLES', 'MOONBIRDS']
-                for col in popular_collections:
-                    price_data = await self.price_service.get_nft_floor_price(col)
-                    if price_data and price_data['price'] <= max_price:
-                        assets.append({
-                            "id": col,
-                            "type": "nft",
-                            "name": f"{col} Collection",
-                            "floor_price": price_data['price'],
-                            "floor_price_eth": price_data.get('price_eth'),
-                            "change_24h": price_data.get('change_24h', 0),
-                            "num_owners": price_data.get('num_owners'),
-                            "image_url": price_data.get('image_url'),
-                            "opensea_url": price_data.get('opensea_url'),
-                            "source": "opensea_live"
-                        })
-                        if len(assets) >= 5:  # Limit to top 5
-                            break
+                    if len(assets) >= 5:
+                        break
         
         if not assets:
             response_text = f"No NFT collections found under ${max_price:,.2f}. Try increasing your budget!"
         else:
-            response_text = f"Found {len(assets)} NFT collection(s) matching your criteria (LIVE from OpenSea)!"
+            response_text = f"Found {len(assets)} NFT(s) matching your criteria (LIVE from OpenSea)!"
+            
+            # Add personalization if wallet balance available
+            if wallet_balance:
+                wallet_balance_usd = wallet_balance * 200  # Rough CRO->USD (adjust based on real rate)
+                affordable_count = sum(1 for a in assets if a.get("floor_price", 0) <= wallet_balance_usd)
+                
+                if affordable_count > 0:
+                    response_text += f"\n\n💰 With your {wallet_balance:.2f} tCRO balance (≈${wallet_balance_usd:.2f}), you can afford {affordable_count} of these NFTs!"
+                else:
+                    cheapest = min((a.get("floor_price", float('inf')) for a in assets), default=0)
+                    response_text += f"\n\n💡 Your balance: {wallet_balance:.2f} tCRO (≈${wallet_balance_usd:.2f}). Need ≈${cheapest:.2f} for cheapest option."
         
         return AgentResponse(
             response=response_text,
             intent=intent,
             assets=assets,
             action="display_assets",
-            metadata={"search_type": "nft", "max_price": max_price}
+            metadata={"search_type": "nft", "max_price": max_price, "wallet_balance": wallet_balance}
         )
     
     async def _handle_search_rwa(self, intent: Intent) -> AgentResponse:
-        """Handle RWA search queries"""
+        """Handle RWA search queries with CoinGecko integration"""
         entities = intent.entities
         max_price = entities.get("max_price", 1000000)
         keywords = entities.get("keywords", [])
@@ -292,15 +425,66 @@ class ConversationalAgent:
             response_text += f" under ${max_price:,.0f}"
         response_text += "..."
         
-        # Get live RWA prices if available
-        assets = []
-        rwa_ids = ['rwa_gold_001', 'rwa_apartment_001', 'rwa_bond_001']
+        # Get wallet balance for personalization
+        wallet_balance = None
+        wallet_address = entities.get("wallet_address")
+        if wallet_address:
+            try:
+                balance_wei = self.w3.eth.get_balance(wallet_address)
+                wallet_balance = float(self.w3.from_wei(balance_wei, 'ether'))
+            except Exception as e:
+                print(f"Failed to get wallet balance: {e}")
         
-        if self.price_service:
+        # Get live RWA prices from CoinGecko
+        assets = []
+        if self.coingecko_client:
+            # Get tokenized commodities and RWAs
+            rwa_prices = await self.coingecko_client.get_rwa_prices()
+            
+            for name, data in rwa_prices.items():
+                # Apply price filter
+                if data['price'] <= max_price:
+                    # Apply keyword filter
+                    if keywords:
+                        if 'gold' in keywords and 'gold' not in name.lower():
+                            continue
+                        if 'silver' in keywords and 'silver' not in name.lower():
+                            continue
+                    
+                    assets.append({
+                        "id": data['id'],
+                        "name": name,
+                        "price": data['price'],
+                        "currency": "USD",
+                        "type": "RWA",
+                        "change_24h": data['change_24h'],
+                        "source": "coingecko_live",
+                        "description": f"Tokenized {name.split()[0]} asset"
+                    })
+            
+            # Also check for specific commodity queries
+            query_lower = intent.original_query.lower()
+            if 'gold' in query_lower:
+                gold_data = await self.coingecko_client.get_tokenized_gold_price()
+                if gold_data and gold_data['price'] <= max_price:
+                    assets.append({
+                        "id": "paxos-gold",
+                        "name": "PAXG - Tokenized Gold",
+                        "price": gold_data['price'],
+                        "currency": "USD",
+                        "type": "RWA",
+                        "commodity": "Gold",
+                        "amount": "1 troy ounce",
+                        "change_24h": gold_data['change_24h'],
+                        "source": "coingecko_live"
+                    })
+        
+        # Fallback to existing price service
+        if not assets and self.price_service:
+            rwa_ids = ['rwa_gold_001', 'rwa_apartment_001', 'rwa_bond_001']
             for rwa_id in rwa_ids:
                 price_data = await self.price_service.get_rwa_price(rwa_id)
                 if price_data and price_data['price'] <= max_price:
-                    # Map keywords
                     if keywords:
                         if 'gold' in keywords and 'gold' not in rwa_id.lower():
                             continue
@@ -323,22 +507,63 @@ class ConversationalAgent:
         if not assets:
             response_text = f"No RWA assets found under ${max_price:,.2f}. Try the gold, oil, or silver assets!"
         else:
-            response_text = f"Found {len(assets)} RWA(s) matching your criteria (LIVE from Chainlink)!"
+            response_text = f"Found {len(assets)} RWA(s) matching your criteria (LIVE from CoinGecko & Chainlink)!"
+            
+            # Add personalization with wallet balance
+            if wallet_balance:
+                wallet_balance_usd = wallet_balance * 200  # Rough CRO->USD
+                affordable_count = sum(1 for a in assets if a.get("price", 0) <= wallet_balance_usd)
+                
+                if affordable_count > 0:
+                    response_text += f"\n\n💰 With your {wallet_balance:.2f} tCRO balance (≈${wallet_balance_usd:.2f}), you can afford {affordable_count} of these RWAs!"
+                else:
+                    cheapest = min((a.get("price", float('inf')) for a in assets), default=0)
+                    response_text += f"\n\n💡 Your balance: {wallet_balance:.2f} tCRO (≈${wallet_balance_usd:.2f}). Need ≈${cheapest:.2f} for cheapest option."
         
         return AgentResponse(
             response=response_text,
             intent=intent,
             assets=assets,
             action="display_assets",
-            metadata={"search_type": "rwa", "max_price": max_price}
+            metadata={"search_type": "rwa", "max_price": max_price, "wallet_balance": wallet_balance}
         )
     
     async def _handle_check_price(self, intent: Intent) -> AgentResponse:
-        """Handle price check queries with LIVE data"""
+        """Handle price check queries with LIVE data from CoinGecko"""
         entities = intent.entities
         asset = entities.get("asset", "CRO").upper()
         
-        # Get live price if service available
+        # Get live price from CoinGecko first
+        if self.coingecko_client:
+            price_data = await self.coingecko_client.get_crypto_price(asset)
+            
+            if price_data:
+                response_text = (
+                    f"💰 **{price_data['asset']} Price (Live from CoinGecko)**\n\n"
+                    f"**Current Price:** ${price_data['price']:.6f}\n"
+                    f"**24h Change:** {price_data['change_24h']:+.2f}%\n"
+                )
+                
+                if price_data.get('market_cap'):
+                    response_text += f"**Market Cap:** ${price_data['market_cap']:,.0f}\n"
+                
+                response_text += f"\n🔄 Last updated: {datetime.now().strftime('%H:%M:%S')}"
+                
+                return AgentResponse(
+                    response=response_text,
+                    intent=intent,
+                    action="display_price",
+                    metadata={
+                        "asset": asset,
+                        "price": price_data['price'],
+                        "change_24h": price_data['change_24h'],
+                        "market_cap": price_data.get('market_cap'),
+                        "source": "coingecko",
+                        "live": True
+                    }
+                )
+        
+        # Fallback to existing price service
         if self.price_service:
             price_data = await self.price_service.get_crypto_price(asset)
             
@@ -515,7 +740,113 @@ class ConversationalAgent:
             metadata=purchase_config
         )
     
-    def _handle_help(self, intent: Intent) -> AgentResponse:
+    async def _handle_buy_specific_nft(self, intent: Intent, context: Optional[Dict] = None) -> AgentResponse:
+        """Handle specific NFT purchase requests (e.g., 'buy me lazy ape nft #123')"""
+        entities = intent.entities
+        collection = entities.get("collection")
+        collection_name = entities.get("collection_name", "NFT")
+        token_id = entities.get("token_id")
+        wallet_address = entities.get("wallet_address")
+        
+        # Validate required fields
+        if not wallet_address:
+            return AgentResponse(
+                response="🔐 **Connect Your Wallet**\n\n"
+                        "To purchase NFTs, you need to connect your wallet first.\n"
+                        "Click 'Connect Wallet' in the top right corner.",
+                intent=intent,
+                action="require_wallet"
+            )
+        
+        if not collection or not token_id:
+            return AgentResponse(
+                response="🤔 **Missing Details**\n\n"
+                        "Please specify:\n"
+                        "• Which collection? (e.g., Lazy Ape, BAYC, Azuki)\n"
+                        "• Which token ID? (e.g., #123)\n\n"
+                        "Example: 'buy me lazy ape #123'",
+                intent=intent,
+                action="request_details"
+            )
+        
+        # Validate NFT availability (testnet: always available)
+        if self.purchase_service:
+            availability = await self.purchase_service.validate_nft_availability(
+                collection,
+                int(token_id)
+            )
+            
+            if not availability["available"]:
+                return AgentResponse(
+                    response=f"❌ **Not Available**\n\n"
+                            f"{collection_name} #{token_id} is not available for purchase.\n"
+                            f"It may already be sold or not listed.",
+                    intent=intent,
+                    action="show_error"
+                )
+            
+            # Create purchase intent
+            intent_result = await self.purchase_service.create_purchase_intent(
+                payer_address=wallet_address,
+                asset_price=availability["price_cro"],
+                asset_id=f"{collection}-{token_id}",
+                nft_contract=self.purchase_service.rwa_registry_address or "0x0000000000000000000000000000000000000000",
+                collection_name=collection_name,
+                token_id=int(token_id)
+            )
+            
+            if not intent_result["success"]:
+                return AgentResponse(
+                    response=f"❌ **Purchase Intent Failed**\n\n{intent_result['message']}",
+                    intent=intent,
+                    action="show_error",
+                    metadata={"error": intent_result["error"]}
+                )
+            
+            # Build response with purchase details
+            tx_data = intent_result["tx_data"]
+            
+            response_text = f"🎨 **Ready to Purchase**\n\n"
+            response_text += f"**NFT:** {collection_name} #{token_id}\n"
+            response_text += f"**Price:** {availability['price_cro']:.4f} tCRO (≈${availability['price_usd']:,.2f})\n"
+            response_text += f"**Micro-fee:** 0.01 tCRO (AI processing)\n"
+            response_text += f"**Total Cost:** {tx_data['total_cost_cro']:.4f} tCRO\n\n"
+            response_text += f"💳 **Next Steps:**\n"
+            response_text += f"1. Review the transaction details\n"
+            response_text += f"2. Sign with MetaMask (EIP-712 signature)\n"
+            response_text += f"3. Confirm payment transaction\n"
+            response_text += f"4. NFT will be transferred to your wallet\n\n"
+            response_text += f"🔐 **Secure x402 Payment Protocol**\n"
+            response_text += f"Intent ID: `{intent_result['intent_id'][:16]}...`"
+            
+            # Return response with x402 metadata for frontend
+            return AgentResponse(
+                response=response_text,
+                intent=intent,
+                action="initiate_purchase",
+                metadata={
+                    "purchase_type": "immediate",
+                    "intent_id": intent_result["intent_id"],
+                    "tx_data": tx_data,
+                    "eip712_data": tx_data["eip712_data"],
+                    "nft_details": {
+                        "collection": collection,
+                        "collection_name": collection_name,
+                        "token_id": int(token_id),
+                        "price_cro": availability["price_cro"],
+                        "price_usd": availability["price_usd"]
+                    }
+                }
+            )
+        
+        # Fallback if purchase service not available
+        return AgentResponse(
+            response="❌ Purchase service is currently unavailable. Please try again later.",
+            intent=intent,
+            action="show_error"
+        )
+    
+    async def _handle_help(self, intent: Intent) -> AgentResponse:
         """Handle help requests"""
         response_text = "🤖 **I can help you with:**\n\n"
         response_text += "💎 **Find NFTs** - 'Show me cheap NFTs under $100'\n"

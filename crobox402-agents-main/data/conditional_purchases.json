@@ -1,0 +1,19 @@
+[
+  {
+    "id": "cp_0xf39Fd6e5_azuki_1766330933",
+    "user_address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+    "collection_slug": "azuki",
+    "collection_name": "Azuki",
+    "condition_type": "below",
+    "target_price": 2000,
+    "max_purchase_amount": 10.0,
+    "micro_fee_paid": true,
+    "micro_fee_tx": "0xtest123...",
+    "created_at": "2025-12-21T20:58:53.154005",
+    "expires_at": "2025-12-28T20:58:53.153984",
+    "status": "active",
+    "last_check": null,
+    "current_price": null,
+    "execution_tx": null
+  }
+]

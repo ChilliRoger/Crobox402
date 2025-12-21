@@ -659,6 +659,171 @@ async def chat_endpoint(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/api/purchase/create-intent")
+async def create_purchase_intent(
+    request: Dict[str, Any],
+    user_address: str = Depends(get_current_user)
+):
+    """
+    Create x402 purchase intent for NFT/RWA
+    Returns intent data with EIP-712 signature data for MetaMask
+    
+    x402 Headers:
+    - WWW-Authenticate: x402 payment-required
+    - X-Payment-ID: <intent_id>
+    - X-Payment-Amount: <total_cost_wei>
+    - X-Payment-Currency: tCRO
+    """
+    try:
+        if not IMPORTS_SUCCESSFUL:
+            raise HTTPException(status_code=500, detail="Purchase service not loaded")
+        
+        # Import purchase service
+        from agents.x402_purchase_service import get_purchase_service
+        purchase_service = get_purchase_service()
+        
+        # Extract parameters
+        asset_price = request.get("asset_price", 0)  # in tCRO
+        asset_id = request.get("asset_id")
+        nft_contract = request.get("nft_contract")
+        collection_name = request.get("collection_name", "")
+        token_id = request.get("token_id")
+        
+        if not asset_id or not nft_contract:
+            raise HTTPException(status_code=400, detail="Missing required fields: asset_id, nft_contract")
+        
+        logger.info(f"Creating purchase intent for user: {user_address}, asset: {asset_id}")
+        
+        # Create intent
+        intent_result = await purchase_service.create_purchase_intent(
+            payer_address=user_address,
+            asset_price=asset_price,
+            asset_id=asset_id,
+            nft_contract=nft_contract,
+            collection_name=collection_name,
+            token_id=token_id
+        )
+        
+        if not intent_result["success"]:
+            raise HTTPException(status_code=500, detail=intent_result["message"])
+        
+        tx_data = intent_result["tx_data"]
+        intent_id = intent_result["intent_id"]
+        
+        # Build x402 response with custom headers
+        response_data = {
+            "success": True,
+            "intent_id": intent_id,
+            "tx_data": tx_data,
+            "message": "Purchase intent created. Sign with MetaMask to proceed.",
+            "x402": {
+                "protocol": "x402",
+                "version": "1.0",
+                "payment_required": True,
+                "intent_id": intent_id,
+                "amount": str(tx_data["total_cost"]),
+                "currency": "tCRO",
+                "chain_id": tx_data["chain_id"]
+            }
+        }
+        
+        # Return with x402 headers
+        return JSONResponse(
+            content=response_data,
+            status_code=402,  # HTTP 402 Payment Required
+            headers={
+                "WWW-Authenticate": f'x402 payment-required intent-id="{intent_id}"',
+                "X-Payment-ID": intent_id,
+                "X-Payment-Amount": str(tx_data["total_cost"]),
+                "X-Payment-Currency": "tCRO",
+                "X-Payment-Chain": str(tx_data["chain_id"]),
+                "X-Payment-Contract": tx_data["contract_address"]
+            }
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Purchase intent error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/purchase/execute")
+async def execute_purchase(
+    request: Dict[str, Any],
+    user_address: str = Depends(get_current_user)
+):
+    """
+    Execute purchase after user signs with MetaMask
+    Frontend sends signed transaction hash or confirmation
+    
+    Request body:
+    {
+        "intent_id": "0x...",
+        "tx_hash": "0x...",  # Transaction hash from MetaMask
+        "signature": "0x..."  # Optional EIP-712 signature
+    }
+    """
+    try:
+        from agents.x402_purchase_service import get_purchase_service
+        purchase_service = get_purchase_service()
+        
+        intent_id = request.get("intent_id")
+        tx_hash = request.get("tx_hash")
+        
+        if not intent_id or not tx_hash:
+            raise HTTPException(status_code=400, detail="Missing intent_id or tx_hash")
+        
+        logger.info(f"Executing purchase for user: {user_address}, intent: {intent_id[:16]}..., tx: {tx_hash[:16]}...")
+        
+        # Wait for transaction confirmation
+        w3 = purchase_service.w3
+        try:
+            receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
+            
+            if receipt["status"] != 1:
+                raise HTTPException(status_code=400, detail="Transaction failed on-chain")
+            
+            # Check intent status
+            intent_status = await purchase_service.get_purchase_intent_status(intent_id)
+            
+            return {
+                "success": True,
+                "intent_id": intent_id,
+                "tx_hash": tx_hash,
+                "status": intent_status.get("status", "Unknown"),
+                "block_number": receipt["blockNumber"],
+                "gas_used": receipt["gasUsed"],
+                "message": "Purchase completed successfully!"
+            }
+            
+        except Exception as tx_error:
+            logger.error(f"Transaction error: {tx_error}")
+            raise HTTPException(status_code=400, detail=f"Transaction error: {str(tx_error)}")
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Purchase execution error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/purchase/status/{intent_id}")
+async def get_purchase_status(intent_id: str):
+    """Get status of a purchase intent"""
+    try:
+        from agents.x402_purchase_service import get_purchase_service
+        purchase_service = get_purchase_service()
+        
+        status = await purchase_service.get_purchase_intent_status(intent_id)
+        
+        return status
+        
+    except Exception as e:
+        logger.error(f"Status check error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/monitor/create")
 async def create_monitor(
     request: MonitorRequest,
