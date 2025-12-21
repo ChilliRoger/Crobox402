@@ -1,6 +1,6 @@
 /**
  * Frontend Configuration
- * Centralizes all environment-based configuration
+ * Centralizes all environment-based configuration for Crobox402
  */
 
 // API Configuration
@@ -10,6 +10,7 @@ export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localho
 export const CHAIN_ID = parseInt(import.meta.env.VITE_CHAIN_ID || '338');
 export const CHAIN_NAME = import.meta.env.VITE_CHAIN_NAME || 'Cronos Testnet';
 export const RPC_URL = import.meta.env.VITE_RPC_URL || 'https://evm-t3.cronos.org';
+export const BLOCK_EXPLORER_URL = import.meta.env.VITE_BLOCK_EXPLORER_URL || 'https://testnet.cronoscan.com';
 
 // WalletConnect Configuration
 export const WALLETCONNECT_PROJECT_ID = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID || '';
@@ -26,8 +27,9 @@ export const logConfig = () => {
       CHAIN_ID,
       CHAIN_NAME,
       RPC_URL,
-      WALLETCONNECT_ENABLED: !!WALLETCONNECT_PROJECT_ID,
-      WALLETCONNECT_ID: WALLETCONNECT_PROJECT_ID ? WALLETCONNECT_PROJECT_ID.substring(0, 8) + '...' : 'using fallback'
+      BLOCK_EXPLORER_URL,
+      MODE: IS_PRODUCTION ? 'Production' : 'Development',
+      WALLET: 'RainbowKit (Multi-wallet support)'
     });
   }
 };

@@ -5,13 +5,8 @@ import {
   ConnectButton,
 } from '@rainbow-me/rainbowkit';
 import { WagmiProvider } from 'wagmi';
-import {
-  cronosTestnet,
-} from 'wagmi/chains';
-import {
-  QueryClientProvider,
-  QueryClient,
-} from "@tanstack/react-query";
+import { cronosTestnet } from 'wagmi/chains';
+import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
 import { useAccount, useSignMessage, useDisconnect, useSwitchChain } from 'wagmi';
 import { useState, useEffect } from 'react';
 import Dashboard from './components/Dashboard';
@@ -21,12 +16,12 @@ import { API_BASE_URL, WALLETCONNECT_PROJECT_ID, logConfig } from './config';
 // Log configuration in development
 logConfig();
 
-// Configure RainbowKit - https://rainbowkit.com/docs/installation
+// Configure RainbowKit
 const config = getDefaultConfig({
   appName: 'Crobox402',
   projectId: WALLETCONNECT_PROJECT_ID || 'a01e311878c1b2c9b9f0f6f3e6b5c4d3',
   chains: [cronosTestnet],
-  ssr: false, // If your dApp uses server side rendering (SSR)
+  ssr: false,
 });
 
 const queryClient = new QueryClient();
@@ -36,7 +31,9 @@ function AppContent() {
   const { signMessageAsync } = useSignMessage();
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
-  const [authToken, setAuthToken] = useState(() => localStorage.getItem('authToken'));
+  
+  // NO localStorage persistence - reconnect each visit for security
+  const [authToken, setAuthToken] = useState(null);
   const [showDashboard, setShowDashboard] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
 
@@ -62,11 +59,11 @@ function AppContent() {
       setIsAuthenticating(true);
       console.log('🔐 Authenticating wallet:', address);
 
-      // Generate authentication message
+      // Generate authentication message with timestamp
       const timestamp = Date.now();
-      const message = `Login to Crobox402\n\nAddress: ${address}\nTimestamp: ${timestamp}\n\nThis signature proves you own this wallet.\nNo gas fees will be charged.`;
+      const message = `Crobox402 Login - ${timestamp}\n\nAddress: ${address}\nChain: Cronos Testnet (338)\n\nSign this message to authenticate.\nNo gas fees will be charged.`;
       
-      // Sign message
+      // Sign message with MetaMask
       const signature = await signMessageAsync({ message });
       console.log('✅ Message signed');
 
@@ -88,17 +85,16 @@ function AppContent() {
       }
 
       const authData = await response.json();
-      console.log('✅ Authentication response:', authData);
+      console.log('✅ Authentication successful:', authData);
       
+      // Store ONLY in state, NOT in localStorage (reconnect each visit)
       setAuthToken(authData.session_token);
-      localStorage.setItem('authToken', authData.session_token);
       
-      console.log('✅ Authentication successful! Token:', authData.session_token.substring(0, 20) + '...');
+      console.log('✅ Wallet authenticated:', address);
 
     } catch (error) {
       console.error('❌ Authentication error:', error);
       setAuthToken(null);
-      localStorage.removeItem('authToken');
       alert('Authentication failed: ' + error.message);
     } finally {
       setIsAuthenticating(false);
@@ -108,8 +104,12 @@ function AppContent() {
   const handleDisconnect = () => {
     disconnect();
     setAuthToken(null);
-    localStorage.removeItem('authToken');
     setShowDashboard(false);
+  };
+
+  const shortenAddress = (addr) => {
+    if (!addr) return '';
+    return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
   };
 
   return (
@@ -130,7 +130,7 @@ function AppContent() {
               💼 Dashboard
             </button>
           )}
-          <ConnectButton />
+          <ConnectButton label="Connect Wallet" />
         </div>
       </header>
 
@@ -138,15 +138,27 @@ function AppContent() {
       <main style={styles.mainContent}>
         {!isConnected && (
           <div style={styles.welcomeCard}>
-            <h2>Welcome to Crobox402</h2>
-            <p>Connect your wallet to start using agentic finance features</p>
+            <h2>🔐 Connect Your Wallet</h2>
+            <p>Welcome to Crobox402 - Agentic Finance Platform</p>
+            <p style={{ marginTop: '10px', color: '#666' }}>
+              Connect your wallet to start trading NFTs and RWAs on Cronos Testnet
+            </p>
+            <p style={{ marginTop: '20px', fontSize: '0.9em', color: '#888' }}>
+              Need test CRO? Get free testnet tokens from the{' '}
+              <a href="https://docs.cronos.org/for-users/testnet-faucet" target="_blank" rel="noopener noreferrer">
+                Cronos Faucet
+              </a>
+            </p>
           </div>
         )}
 
         {isConnected && !authToken && (
           <div style={styles.welcomeCard}>
-            <h2>Authenticating...</h2>
-            <p>Please sign the message to complete authentication</p>
+            <h2>🔐 Authenticating...</h2>
+            <p>Please sign the message in your wallet to verify ownership</p>
+            <p style={{ marginTop: '10px', color: '#666', fontSize: '0.9em' }}>
+              This signature proves you own the wallet. No gas fees will be charged.
+            </p>
           </div>
         )}
 
@@ -219,6 +231,54 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: '15px',
+  },
+  walletInfo: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    background: 'rgba(255, 255, 255, 0.05)',
+    padding: '8px 16px',
+    borderRadius: '12px',
+    border: '1px solid rgba(255, 255, 255, 0.1)',
+  },
+  address: {
+    color: '#00D4AA',
+    fontSize: '14px',
+    fontWeight: '600',
+    fontFamily: 'monospace',
+  },
+  connectBtn: {
+    padding: '12px 24px',
+    background: 'linear-gradient(135deg, #00D4AA 0%, #00A8E8 100%)',
+    border: 'none',
+    borderRadius: '12px',
+    color: '#fff',
+    cursor: 'pointer',
+    fontSize: '16px',
+    fontWeight: '600',
+    transition: 'transform 0.2s',
+  },
+  connectBtnLarge: {
+    padding: '16px 48px',
+    background: 'linear-gradient(135deg, #00D4AA 0%, #00A8E8 100%)',
+    border: 'none',
+    borderRadius: '16px',
+    color: '#fff',
+    cursor: 'pointer',
+    fontSize: '18px',
+    fontWeight: '700',
+    marginTop: '30px',
+    transition: 'transform 0.2s',
+  },
+  disconnectBtn: {
+    padding: '6px 16px',
+    background: 'rgba(255, 77, 77, 0.1)',
+    border: '1px solid rgba(255, 77, 77, 0.3)',
+    borderRadius: '8px',
+    color: '#ff4d4d',
+    cursor: 'pointer',
+    fontSize: '12px',
+    fontWeight: '600',
   },
   dashboardBtn: {
     padding: '10px 20px',
