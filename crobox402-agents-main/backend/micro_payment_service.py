@@ -266,6 +266,44 @@ class MicroPaymentService:
         except Exception as e:
             logger.error(f"Failed to check executor role: {e}")
             return False
+    
+    async def cancel_micro_intent(self, intent_id: str) -> Optional[str]:
+        """Cancel a micro-payment intent and refund remaining deposit"""
+        if not self.account:
+            raise ValueError("No private key configured - cannot execute transactions")
+        
+        try:
+            intent_id_bytes = bytes.fromhex(intent_id.replace("0x", ""))
+            
+            logger.info(f"Cancelling micro-payment intent {intent_id}")
+            
+            # Build transaction
+            tx = self.contract.functions.cancelMicroIntent(intent_id_bytes).build_transaction({
+                'from': self.account.address,
+                'nonce': self.w3.eth.get_transaction_count(self.account.address),
+                'gas': 150000,
+                'gasPrice': self.w3.eth.gas_price
+            })
+            
+            # Sign and send
+            signed_tx = self.w3.eth.account.sign_transaction(tx, self.account.key)
+            tx_hash = self.w3.eth.send_raw_transaction(signed_tx.raw_transaction)
+            
+            logger.info(f"✅ Cancellation transaction sent: {tx_hash.hex()}")
+            
+            # Wait for receipt
+            receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash)
+            
+            if receipt['status'] == 1:
+                logger.info(f"✅ Intent cancelled successfully")
+                return tx_hash.hex()
+            else:
+                logger.error(f"❌ Cancellation failed")
+                return None
+                
+        except Exception as e:
+            logger.error(f"Failed to cancel intent: {e}")
+            raise
 
 
 # Global instance

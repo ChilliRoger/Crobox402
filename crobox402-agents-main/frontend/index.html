@@ -561,6 +561,7 @@
     </div>
 
     <!-- Scripts -->
+    <script src="./websocket-client.js"></script>
     <script type="module">
         import { 
             initWalletConnection, 
@@ -572,19 +573,39 @@
             formatAddress
         } from './wallet-connect.js';
 
+        // WebSocket client for real-time notifications
+        let wsClient = null;
+
         // Initialize on page load
         window.addEventListener('DOMContentLoaded', () => {
             console.log('Initializing Crobox402...');
             initWalletConnection();
             
+            // Request notification permission
+            WebSocketClient.requestNotificationPermission();
+            
             // Listen for wallet events
             window.addEventListener('walletConnected', (e) => {
                 console.log('Wallet connected event:', e.detail.address);
                 updateBalances();
+                
+                // Connect WebSocket for real-time notifications
+                const address = e.detail.address;
+                if (address) {
+                    console.log('🔌 Connecting WebSocket for notifications...');
+                    wsClient = new WebSocketClient();
+                    wsClient.connect(address);
+                }
             });
             
             window.addEventListener('walletDisconnected', () => {
                 console.log('Wallet disconnected event');
+                
+                // Disconnect WebSocket
+                if (wsClient) {
+                    wsClient.disconnect();
+                    wsClient = null;
+                }
             });
         });
 
@@ -674,6 +695,11 @@
                     handlePaymentRequired(data);
                 } else if (response.ok) {
                     addMessageToChat(data.response, 'assistant');
+                    
+                    // Display assets if present (NFTs, RWAs, etc.)
+                    if (data.assets && data.assets.length > 0) {
+                        displayAssets(data.assets);
+                    }
                 } else {
                     throw new Error(data.detail || 'Request failed');
                 }
@@ -720,6 +746,127 @@
                 </button>
             `;
             addMessageToChat(message, 'assistant');
+        }
+
+        // Display assets (NFTs, RWAs, etc.)
+        function displayAssets(assets) {
+            const messagesDiv = document.getElementById('chat-messages');
+            const assetsContainer = document.createElement('div');
+            assetsContainer.className = 'message assistant';
+            assetsContainer.style.display = 'block';
+            
+            const avatar = document.createElement('div');
+            avatar.className = 'message-avatar';
+            avatar.textContent = 'AI';
+            
+            const content = document.createElement('div');
+            content.className = 'message-content';
+            content.style.maxWidth = '100%';
+            
+            let html = '<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; margin-top: 12px;">';
+            
+            assets.forEach(asset => {
+                const type = asset.type || 'crypto';
+                const name = asset.name || asset.id;
+                const price = asset.floor_price || asset.price || asset.current_price || 0;
+                const change = asset.change_24h || 0;
+                const changeColor = change >= 0 ? '#10b981' : '#ef4444';
+                const changeIcon = change >= 0 ? '📈' : '📉';
+                const imageUrl = asset.image_url;
+                const openSeaUrl = asset.opensea_url;
+                
+                html += `
+                    <div style="
+                        background: rgba(255, 255, 255, 0.05);
+                        border: 1px solid rgba(255, 255, 255, 0.1);
+                        border-radius: 12px;
+                        padding: 0;
+                        transition: all 0.3s ease;
+                        overflow: hidden;
+                        cursor: ${openSeaUrl ? 'pointer' : 'default'};
+                    " onmouseover="this.style.background='rgba(255, 255, 255, 0.08)'; this.style.transform='translateY(-4px)'" 
+                       onmouseout="this.style.background='rgba(255, 255, 255, 0.05)'; this.style.transform='translateY(0)'"
+                       ${openSeaUrl ? `onclick="window.open('${openSeaUrl}', '_blank')"` : ''}>
+                        
+                        ${imageUrl ? `
+                        <div style="
+                            width: 100%;
+                            height: 160px;
+                            background-image: url('${imageUrl}');
+                            background-size: cover;
+                            background-position: center;
+                            background-color: rgba(255, 255, 255, 0.05);
+                        "></div>
+                        ` : `
+                        <div style="
+                            width: 100%;
+                            height: 160px;
+                            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            font-size: 60px;
+                        ">${type === 'nft' ? '🖼️' : type === 'rwa' ? '🏛️' : '💰'}</div>
+                        `}
+                        
+                        <div style="padding: 16px;">
+                            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+                                <div style="flex: 1;">
+                                    <div style="font-weight: 600; font-size: 14px; margin-bottom: 2px;">${name}</div>
+                                    <div style="font-size: 11px; color: rgba(255, 255, 255, 0.5); text-transform: uppercase;">${type}</div>
+                                </div>
+                            </div>
+                        
+                        <div style="margin-bottom: 8px;">
+                            <div style="font-size: 11px; color: rgba(255, 255, 255, 0.5); margin-bottom: 4px;">
+                                ${type === 'nft' ? 'Floor Price' : 'Price'}
+                            </div>
+                            <div style="font-size: 20px; font-weight: 700; color: #10b981;">
+                                $${price.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}
+                            </div>
+                        </div>
+                        
+                        ${change !== 0 ? `
+                        <div style="
+                            display: inline-flex;
+                            align-items: center;
+                            gap: 4px;
+                            padding: 4px 8px;
+                            border-radius: 6px;
+                            background: rgba(${change >= 0 ? '16, 185, 129' : '239, 68, 68'}, 0.1);
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: ${changeColor};
+                        ">
+                            ${changeIcon} ${change >= 0 ? '+' : ''}${change.toFixed(2)}%
+                        </div>
+                        ` : ''}
+                        
+                        ${asset.num_owners ? `
+                        <div style="margin-top: 8px; font-size: 11px; color: rgba(255, 255, 255, 0.5);">
+                            👥 ${asset.num_owners.toLocaleString()} owners
+                        </div>
+                        ` : ''}
+                        
+                        ${asset.source ? `
+                        <div style="margin-top: 8px; font-size: 10px; color: rgba(255, 255, 255, 0.4);">
+                            📊 ${asset.source}
+                        </div>
+                        ` : ''}
+                        </div>
+                    </div>
+                `;
+            });
+            
+            html += '</div>';
+            content.innerHTML = html;
+            
+            assetsContainer.appendChild(avatar);
+            assetsContainer.appendChild(content);
+            messagesDiv.appendChild(assetsContainer);
+            
+            // Scroll to bottom
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
         }
 
         // Approve payment

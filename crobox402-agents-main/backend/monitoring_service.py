@@ -4,6 +4,7 @@ Monitors market conditions and triggers actions when conditions are met
 """
 
 import asyncio
+import time
 from typing import Dict, List, Optional, Callable, Any
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -473,6 +474,97 @@ async def demo_monitoring():
     print(f"\nFinal status:")
     for monitor in monitoring_service.monitors.values():
         print(f"  {monitor.name}: {monitor.status.value} (triggers: {monitor.trigger_count})")
+
+
+# ============================================================================
+# x402 MICRO-PAYMENT INTEGRATION
+# ============================================================================
+
+_global_monitoring_service: Optional['MicroPaymentMonitoringService'] = None
+
+
+class MicroPaymentMonitoringService:
+    """Enhanced monitoring service with x402 micro-payment integration"""
+    
+    def __init__(self, micro_payment_service):
+        self.micro_payment_service = micro_payment_service
+        self.tasks: Dict[str, Any] = {}
+        self.running = False
+        self._task_lock = asyncio.Lock()
+        logger.info("✅ MicroPaymentMonitoringService initialized")
+    
+    async def create_monitoring_task(
+        self,
+        user_address: str,
+        intent_id: str,
+        monitor_type: str,
+        config: Dict[str, Any],
+        check_interval: int = 300
+    ):
+        """Create a new monitoring task"""
+        task_id = f"{user_address[:8]}_{monitor_type}_{int(time.time())}"
+        
+        async with self._task_lock:
+            self.tasks[task_id] = {
+                "task_id": task_id,
+                "user_address": user_address,
+                "intent_id": intent_id,
+                "monitor_type": monitor_type,
+                "config": config,
+                "check_interval": check_interval,
+                "status": "active",
+                "created_at": datetime.now(),
+                "last_check": None,
+                "last_payment": None,
+                "check_count": 0,
+                "payment_count": 0,
+                "alerts_sent": []
+            }
+        
+        logger.info(f"✅ Task created: {task_id}")
+        return self.tasks[task_id]
+    
+    def get_task(self, task_id: str):
+        """Get a monitoring task"""
+        return self.tasks.get(task_id)
+    
+    def get_user_tasks(self, user_address: str):
+        """Get all tasks for a user"""
+        return [
+            task for task in self.tasks.values()
+            if task["user_address"].lower() == user_address.lower()
+        ]
+    
+    async def cancel_task(self, task_id: str) -> bool:
+        """Cancel a monitoring task"""
+        if task_id not in self.tasks:
+            return False
+        
+        task = self.tasks[task_id]
+        task["status"] = "cancelled"
+        
+        # Cancel on-chain intent
+        try:
+            await self.micro_payment_service.cancel_micro_intent(task["intent_id"])
+            logger.info(f"✅ Task cancelled: {task_id}")
+        except Exception as e:
+            logger.error(f"❌ Failed to cancel on-chain intent: {e}")
+        
+        del self.tasks[task_id]
+        return True
+
+
+def get_monitoring_service():
+    """Get the global monitoring service instance"""
+    return _global_monitoring_service
+
+
+async def init_monitoring_service(micro_payment_service):
+    """Initialize the global monitoring service"""
+    global _global_monitoring_service
+    _global_monitoring_service = MicroPaymentMonitoringService(micro_payment_service)
+    logger.info("✅ Global monitoring service initialized")
+    return _global_monitoring_service
 
 
 if __name__ == "__main__":

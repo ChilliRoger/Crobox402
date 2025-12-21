@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Dict, Any, Optional
 from datetime import datetime, timedelta
-from fastapi import FastAPI, HTTPException, Request, Header, status, Depends
+from fastapi import FastAPI, HTTPException, Request, Header, status, Depends, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,9 +18,13 @@ from pydantic import BaseModel
 from loguru import logger
 import hashlib
 import time
+from dotenv import load_dotenv
+
+# Load environment variables
+project_root = Path(__file__).parent.parent
+load_dotenv(project_root / ".env")
 
 # Add parent directory to path to enable imports
-project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 sys.path.insert(0, str(project_root / "agents"))
 sys.path.insert(0, str(project_root / "backend"))
@@ -211,6 +215,12 @@ async def create_session(request: SessionCreateRequest):
     No gas fees - signature verification happens off-chain
     """
     try:
+        # Log incoming request
+        logger.info(f"🔐 Session creation request:")
+        logger.info(f"   Address: {request.address}")
+        logger.info(f"   Message: {repr(request.message)}")
+        logger.info(f"   Signature: {request.signature[:20]}...{request.signature[-10:]}")
+        
         # Create session with signature verification
         session = session_manager.create_session(
             address=request.address,
@@ -232,6 +242,9 @@ async def create_session(request: SessionCreateRequest):
             expires_at=session["expires_at"]
         )
         
+    except HTTPException:
+        # Re-raise HTTP exceptions without wrapping
+        raise
     except Exception as e:
         logger.error(f"Session creation error: {e}")
         raise HTTPException(
@@ -605,6 +618,7 @@ class WorkflowRequest(BaseModel):
 
 
 @app.post("/chat")
+@app.post("/api/chat")
 async def chat_endpoint(
     request: ChatRequest,
     user_address: Optional[str] = Depends(get_current_user_optional)
@@ -778,6 +792,257 @@ async def execute_purchase_workflow(request: WorkflowRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ============================================================================
+# x402 MICRO-PAYMENT ENDPOINTS (Step 4)
+# ============================================================================
+
+class MonitoringRequest(BaseModel):
+    """Request to start monitoring with micro-payments"""
+    feature_type: str  # "price_monitoring", "nft_alert", "conditional_purchase"
+    config: Dict[str, Any]  # Feature-specific configuration
+    duration_hours: int = 24  # Duration in hours
+
+
+class PaymentVerificationRequest(BaseModel):
+    """Verify payment intent and start monitoring"""
+    intent_id: str
+    feature_type: str
+    config: Dict[str, Any]
+
+
+@app.post("/api/monitoring/request")
+async def request_monitoring_with_payment(
+    request: MonitoringRequest,
+    user_address: str = Depends(get_current_user)
+):
+    """
+    Request monitoring service - returns 402 Payment Required with x402 headers
+    
+    Step 1 of x402 flow: User requests feature, backend responds with payment details
+    
+    Requires: Wallet authentication
+    Returns: HTTP 402 with x402 payment headers and instructions
+    """
+    try:
+        from backend.x402_payment_flow import X402PaymentFlow
+        from backend.micro_payment_service import get_micro_payment_service
+        
+        # Initialize services if needed
+        micro_payment_svc = get_micro_payment_service()
+        
+        # Create x402 payment flow
+        payment_flow = X402PaymentFlow(
+            micro_payment_service=micro_payment_svc,
+            monitoring_service=None,  # Will be set after payment
+            payment_gateway_address=os.getenv("PAYMENT_GATEWAY_ADDRESS")
+        )
+        
+        # Generate x402 response with payment details
+        x402_response = await payment_flow.request_monitoring_payment(
+            user_address=user_address,
+            feature_type=request.feature_type,
+            config=request.config,
+            duration_hours=request.duration_hours
+        )
+        
+        # Return 402 Payment Required with x402 headers
+        return JSONResponse(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            content=x402_response["body"],
+            headers=x402_response["headers"]
+        )
+        
+    except Exception as e:
+        logger.error(f"Failed to request monitoring: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to create payment request: {str(e)}"
+        )
+
+
+@app.post("/api/monitoring/verify")
+async def verify_payment_and_start_monitoring(
+    request: PaymentVerificationRequest,
+    user_address: str = Depends(get_current_user)
+):
+    """
+    Verify payment and start monitoring
+    
+    Step 2 of x402 flow: After user creates on-chain intent, verify and start monitoring
+    
+    Requires: Wallet authentication
+    Returns: 200 OK with monitoring task details
+    """
+    try:
+        from backend.x402_payment_flow import X402PaymentFlow
+        from backend.micro_payment_service import get_micro_payment_service
+        from backend.monitoring_service import get_monitoring_service
+        
+        micro_payment_svc = get_micro_payment_service()
+        monitoring_svc = get_monitoring_service()
+        
+        if not monitoring_svc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Monitoring service not initialized"
+            )
+        
+        payment_flow = X402PaymentFlow(
+            micro_payment_service=micro_payment_svc,
+            monitoring_service=monitoring_svc,
+            payment_gateway_address=os.getenv("PAYMENT_GATEWAY_ADDRESS")
+        )
+        
+        # Verify payment and start monitoring
+        response = await payment_flow.verify_and_start_monitoring(
+            intent_id=request.intent_id,
+            user_address=user_address,
+            feature_type=request.feature_type,
+            config=request.config
+        )
+        
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content=response
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to verify payment: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to verify payment: {str(e)}"
+        )
+
+
+@app.get("/api/monitoring/tasks/{task_id}")
+async def get_monitoring_task(
+    task_id: str,
+    user_address: str = Depends(get_current_user)
+):
+    """Get monitoring task status"""
+    try:
+        from backend.monitoring_service import get_monitoring_service
+        
+        monitoring_svc = get_monitoring_service()
+        if not monitoring_svc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Monitoring service not available"
+            )
+        
+        task = monitoring_svc.get_task(task_id)
+        
+        if not task:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Task not found"
+            )
+        
+        # Verify ownership
+        if task.user_address.lower() != user_address.lower():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied"
+            )
+        
+        return task.to_dict()
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get task: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+
+@app.get("/api/monitoring/tasks")
+async def get_user_monitoring_tasks(user_address: str = Depends(get_current_user)):
+    """Get all monitoring tasks for authenticated user"""
+    try:
+        from backend.monitoring_service import get_monitoring_service
+        
+        monitoring_svc = get_monitoring_service()
+        if not monitoring_svc:
+            return {"tasks": []}
+        
+        tasks = monitoring_svc.get_user_tasks(user_address)
+        
+        return {
+            "tasks": [task.to_dict() for task in tasks],
+            "count": len(tasks)
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to get tasks: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+
+@app.delete("/api/monitoring/tasks/{task_id}/cancel")
+async def cancel_monitoring_task(
+    task_id: str,
+    user_address: str = Depends(get_current_user)
+):
+    """Cancel a monitoring task and refund remaining deposit"""
+    try:
+        from backend.monitoring_service import get_monitoring_service
+        
+        monitoring_svc = get_monitoring_service()
+        if not monitoring_svc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Monitoring service not available"
+            )
+        
+        # Verify ownership
+        task = monitoring_svc.get_task(task_id)
+        if not task:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Task not found"
+            )
+        
+        if task.user_address.lower() != user_address.lower():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied"
+            )
+        
+        # Cancel task
+        cancelled = await monitoring_svc.cancel_task(task_id)
+        
+        if cancelled:
+            return {
+                "success": True,
+                "message": "Task cancelled successfully",
+                "task_id": task_id
+            }
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Failed to cancel task"
+            )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to cancel task: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+
+# ============================================================================
+# LEGACY WORKFLOW ENDPOINTS
+# ============================================================================
+
 @app.post("/workflow/limit-order")
 async def execute_limit_order_workflow(request: WorkflowRequest):
     """Execute a limit order workflow"""
@@ -860,6 +1125,141 @@ async def payment_required_handler(request: Request, exc: HTTPException):
             "X-Payment-Network": CRONOS_TESTNET_CONFIG["network"]
         }
     )
+
+
+# ============================================================================
+# STARTUP/SHUTDOWN EVENTS
+# ============================================================================
+
+@app.on_event("startup")
+async def startup_event():
+    """Initialize services on startup"""
+    logger.info("🚀 Initializing services...")
+    
+    try:
+        # Initialize micro-payment service
+        from backend.micro_payment_service import initialize_micro_payments
+        
+        rpc_url = os.getenv("CRONOS_RPC_URL", "https://evm-t3.cronos.org")
+        contract_address = os.getenv("PAYMENT_GATEWAY_ADDRESS")
+        private_key = os.getenv("CRONOS_PRIVATE_KEY")
+        
+        if contract_address and private_key:
+            micro_payment_svc = initialize_micro_payments(
+                rpc_url=rpc_url,
+                contract_address=contract_address,
+                private_key=private_key
+            )
+            logger.info(f"✅ Micro-payment service initialized")
+            logger.info(f"   Contract: {contract_address}")
+            
+            # Initialize monitoring service
+            from backend.monitoring_service import init_monitoring_service
+            monitoring_svc = await init_monitoring_service(micro_payment_svc)
+            logger.info(f"✅ Monitoring service initialized")
+            
+        else:
+            logger.warning("⚠️  Micro-payment service not initialized - missing configuration")
+            logger.warning("   Set PAYMENT_GATEWAY_ADDRESS and CRONOS_PRIVATE_KEY in .env")
+    
+    except Exception as e:
+        logger.error(f"❌ Service initialization error: {e}")
+        logger.warning("⚠️  Server will start but some features may not work")
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Cleanup on shutdown"""
+    logger.info("🛑 Shutting down services...")
+    
+    try:
+        from backend.monitoring_service import get_monitoring_service
+        monitoring_svc = get_monitoring_service()
+        if monitoring_svc:
+            # Cancel all active tasks
+            task_ids = list(monitoring_svc.tasks.keys())
+            for task_id in task_ids:
+                await monitoring_svc.cancel_task(task_id)
+            logger.info(f"✅ Cancelled {len(task_ids)} monitoring tasks")
+    except Exception as e:
+        logger.error(f"❌ Shutdown error: {e}")
+
+
+# ============================================================================
+# WEBSOCKET ENDPOINT FOR REAL-TIME NOTIFICATIONS
+# ============================================================================
+
+@app.websocket("/ws/{wallet_address}")
+async def websocket_endpoint(websocket: WebSocket, wallet_address: str):
+    """
+    WebSocket endpoint for real-time notifications
+    
+    Clients connect with their wallet address to receive:
+    - Price alerts when conditions are met
+    - Task status updates (started, completed, cancelled)
+    - Payment status notifications
+    
+    Connection URL: ws://localhost:8403/ws/{wallet_address}
+    
+    Message types:
+    - price_alert: When price condition is met
+    - task_status: Task started/completed/cancelled  
+    - payment_status: Payment intent updates
+    - connection: Initial connection confirmation
+    """
+    from backend.websocket_manager import get_websocket_manager
+    
+    ws_manager = get_websocket_manager()
+    
+    try:
+        # Accept connection
+        await ws_manager.connect(websocket, wallet_address)
+        logger.info(f"🔔 WebSocket connected: {wallet_address}")
+        
+        # Send welcome message
+        await websocket.send_json({
+            "type": "connection",
+            "data": {
+                "status": "connected",
+                "wallet": wallet_address,
+                "message": "🔔 Connected to Crobox402 real-time notifications",
+                "timestamp": datetime.now().isoformat()
+            }
+        })
+        
+        # Keep connection alive and handle incoming messages
+        while True:
+            try:
+                # Receive ping/pong or commands from client
+                data = await websocket.receive_text()
+                
+                # Handle ping
+                if data == "ping":
+                    await websocket.send_json({"type": "pong", "timestamp": datetime.now().isoformat()})
+                # Handle status request
+                elif data == "status":
+                    connections = ws_manager.get_connection_count(wallet_address)
+                    await websocket.send_json({
+                        "type": "status",
+                        "data": {
+                            "connections": connections,
+                            "wallet": wallet_address
+                        }
+                    })
+                    
+            except WebSocketDisconnect:
+                logger.info(f"WebSocket disconnected: {wallet_address}")
+                break
+            except Exception as e:
+                logger.error(f"WebSocket error: {e}")
+                break
+    
+    except Exception as e:
+        logger.error(f"WebSocket connection error: {e}")
+    
+    finally:
+        # Clean up connection
+        ws_manager.disconnect(websocket, wallet_address)
 
 
 if __name__ == "__main__":

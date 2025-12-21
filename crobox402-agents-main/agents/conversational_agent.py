@@ -250,6 +250,8 @@ class ConversationalAgent:
                             "floor_price_eth": price_data.get('price_eth'),
                             "change_24h": price_data.get('change_24h', 0),
                             "num_owners": price_data.get('num_owners'),
+                            "image_url": price_data.get('image_url'),
+                            "opensea_url": price_data.get('opensea_url'),
                             "source": "opensea_live"
                         })
                         if len(assets) >= 5:  # Limit to top 5

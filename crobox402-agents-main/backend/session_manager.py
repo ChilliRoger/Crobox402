@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
 from eth_account import Account
 from eth_account.messages import encode_defunct
+from web3 import Web3
 from loguru import logger
 
 
@@ -44,8 +45,13 @@ class SessionManager:
             True if signature is valid, False otherwise
         """
         try:
+            # Debug logging
+            logger.info(f"🔍 Verifying signature for address: {address}")
+            logger.info(f"🔍 Message: {repr(message)}")
+            logger.info(f"🔍 Signature: {signature[:20]}...{signature[-10:]}")
+            
             # Normalize address to checksum format
-            address = Account.to_checksum_address(address)
+            address = Web3.to_checksum_address(address)
             
             # Encode message for EIP-191
             message_hash = encode_defunct(text=message)
@@ -71,6 +77,9 @@ class SessionManager:
             
         except Exception as e:
             logger.error(f"Signature verification error: {e}")
+            logger.error(f"   Address: {address}")
+            logger.error(f"   Message: {repr(message)}")
+            logger.error(f"   Signature: {signature}")
             return False
     
     def create_session(
@@ -96,7 +105,7 @@ class SessionManager:
             return None
         
         # Normalize address
-        address = Account.to_checksum_address(address)
+        address = Web3.to_checksum_address(address)
         
         # Generate session token (JWT)
         now = datetime.utcnow()

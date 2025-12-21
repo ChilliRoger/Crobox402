@@ -332,8 +332,9 @@ class PriceService:
             collection_upper = collection.upper()
             collection_slug = self.nft_slugs.get(collection_upper, collection.lower())
             
-            # Fetch live stats from OpenSea
+            # Fetch live stats and collection details from OpenSea
             stats = await self.opensea_client.get_collection_stats(collection_slug)
+            collection_info = await self.opensea_client.get_collection(collection_slug)
             
             if stats and stats.get('floor_price') is not None:
                 floor_price_eth = stats['floor_price']
@@ -351,6 +352,9 @@ class PriceService:
                     'total_volume': stats.get('total_volume'),
                     'num_owners': stats.get('num_owners'),
                     'total_supply': stats.get('total_supply'),
+                    'image_url': collection_info.get('image_url') if collection_info else None,
+                    'banner_url': collection_info.get('banner_image_url') if collection_info else None,
+                    'opensea_url': collection_info.get('opensea_url') if collection_info else None,
                     'source': 'opensea',
                     'timestamp': datetime.now().isoformat()
                 }
